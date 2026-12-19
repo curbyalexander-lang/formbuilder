@@ -50,6 +50,18 @@ A reusable sign-up and form tool that runs on **GitHub Pages + Firebase**, both 
    - *Meal train or presentation days:* pick the dates and leave the times blank for one slot per day.
 4. Click **Save form**. Then use **Copy link** on the Forms list and send it out.
 
+## Changing a form's look
+
+Each form has a **Look** section in the editor, with a live preview:
+
+- **Color:** pick a preset (TCU purple, navy, crimson, gold and more), or choose any color with the picker or a color code like `#4d1979`. Text and button colors adjust automatically so they stay readable, even on light colors like gold.
+- **Header:** solid color, gradient, light, minimal, or a **photo**. For a photo, paste a link to an image that starts with `https://`; wide photos work best, and the photo is darkened slightly so the title stays readable.
+- **Font:** Modern (Inter), Simple (Arial), Classic (Libre Baskerville), Friendly (Nunito), Bold (Archivo) or Elegant (Playfair Display).
+- **Background:** match the person's device (light or dark mode), always white, tinted with your color, or always dark.
+- **Corners:** rounded, square or extra round.
+
+Each template starts with its own look, and **Duplicate** copies the look along with the questions. To change the admin page's own color, edit `--accent` at the top of `style.css`.
+
 ## Day-to-day use
 
 - **Close or reopen a form** from the Forms list. A closed form stops new sign-ups and changes.

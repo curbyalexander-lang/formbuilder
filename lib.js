@@ -56,4 +56,67 @@ export const fmtStamp = t => {
   const d = t?.toDate ? t.toDate() : t ? new Date(t) : null;
   return d ? d.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
 };
+/* ---------------- looks (per-form themes) ---------------- */
+export const PRESETS = [['Teal', '#0b5d63'], ['TCU purple', '#4d1979'], ['Navy', '#1f3a68'], ['Sky', '#2b7bd3'], ['Crimson', '#9b1c31'], ['Forest', '#2f6b3a'], ['Orange', '#c2410c'], ['Gold', '#e3a21a'], ['Pink', '#c0267a'], ['Charcoal', '#2b2f36']];
+export const FONTS = {
+  modern: { name: 'Modern (Inter)', h: 'Inter, system-ui, sans-serif', b: 'Inter, system-ui, sans-serif', w: 700, css: 'Inter:wght@400;500;600;700' },
+  simple: { name: 'Simple (Arial)', h: 'Arial, Helvetica, sans-serif', b: 'Arial, Helvetica, sans-serif', w: 700 },
+  classic: { name: 'Classic (Libre Baskerville)', h: '"Libre Baskerville", Georgia, serif', b: '"Source Sans 3", Arial, sans-serif', w: 700, css: 'Libre+Baskerville:wght@400;700&family=Source+Sans+3:wght@400;600' },
+  friendly: { name: 'Friendly (Nunito)', h: 'Nunito, Arial, sans-serif', b: 'Nunito, Arial, sans-serif', w: 800, css: 'Nunito:wght@400;600;800' },
+  bold: { name: 'Bold (Archivo)', h: 'Archivo, Arial, sans-serif', b: 'Archivo, Arial, sans-serif', w: 800, css: 'Archivo:wght@400;600;800' },
+  elegant: { name: 'Elegant (Playfair Display)', h: '"Playfair Display", Georgia, serif', b: 'Lato, Arial, sans-serif', w: 700, css: 'Playfair+Display:wght@600;700&family=Lato:wght@400;700' },
+};
+export const HEADERS = { solid: 'Solid color', gradient: 'Gradient', light: 'Light', minimal: 'Minimal', image: 'Photo' };
+export const BGS = { auto: 'Match the device (light or dark)', white: 'Always white', tint: 'Tinted with the color', dark: 'Always dark' };
+export const CORNERS = { rounded: 'Rounded', square: 'Square', pill: 'Extra round' };
+export const DEFAULT_THEME = { accent: '#0b5d63', header: 'solid', font: 'modern', bg: 'auto', corners: 'rounded', image: '' };
+
+export function cleanTheme(t = {}) {
+  const x = { ...DEFAULT_THEME, ...(t || {}) };
+  return {
+    accent: /^#[0-9a-f]{6}$/i.test(x.accent) ? x.accent.toLowerCase() : DEFAULT_THEME.accent,
+    header: x.header in HEADERS ? x.header : 'solid',
+    font: x.font in FONTS ? x.font : 'modern',
+    bg: x.bg in BGS ? x.bg : 'auto',
+    corners: x.corners in CORNERS ? x.corners : 'rounded',
+    image: /^https:\/\/[^\s"'()\\]{4,800}$/.test(x.image || '') ? x.image : '',
+  };
+}
+const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+const hex = c => '#' + c.map(v => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('');
+const mix = (a, b, t) => { const x = rgb(a), y = rgb(b); return hex(x.map((v, i) => v + (y[i] - v) * t)); };
+const lum = h => { const [r, g, b] = rgb(h).map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+export const contrast = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
+const toward = (a, b, ok) => { for (let t = 0; t <= 1; t += 0.05) { const c = mix(a, b, t); if (ok(c)) return c; } return b; };
+const better = (bg, a, b) => contrast(bg, a) >= contrast(bg, b) ? a : b;
+const loaded = new Set();
+export function loadFont(key) {
+  const f = FONTS[key];
+  if (!f?.css || loaded.has(key)) return;
+  loaded.add(key);
+  const l = document.createElement('link');
+  l.rel = 'stylesheet'; l.href = `https://fonts.googleapis.com/css2?family=${f.css}&display=swap`;
+  document.head.appendChild(l);
+}
+// Sets the color, font, header, background and corner variables on an element (the page root or a preview box).
+export function applyTheme(el, theme) {
+  const t = cleanTheme(theme), A = t.accent, DARK = '#0d1416', INK = '#14161a';
+  const aDark = toward(A, '#ffffff', c => contrast(c, DARK) >= 4.5);
+  const v = {
+    '--accent': `light-dark(${A}, ${aDark})`,
+    '--on-accent': `light-dark(${better(A, '#ffffff', INK)}, ${better(aDark, '#ffffff', DARK)})`,
+    '--accent-ink': `light-dark(${toward(A, '#000000', c => contrast(c, '#ffffff') >= 4.5)}, ${aDark})`,
+    '--accent-deep': `light-dark(${mix(A, '#000000', 0.38)}, ${mix(A, DARK, 0.45)})`,
+    '--soft': `light-dark(${mix(A, '#ffffff', 0.92)}, ${mix(A, DARK, 0.8)})`,
+    '--tint': mix(A, '#ffffff', 0.955),
+    '--font-h': FONTS[t.font].h, '--font-b': FONTS[t.font].b, '--wh': String(FONTS[t.font].w),
+    '--hero': t.image ? `url("${t.image}")` : 'none',
+  };
+  for (const [k, val] of Object.entries(v)) el.style.setProperty(k, val);
+  el.dataset.header = t.header === 'image' && !t.image ? 'solid' : t.header;
+  el.dataset.bg = t.bg; el.dataset.corners = t.corners;
+  loadFont(t.font);
+  return t;
+}
+
 export const answerText = v => Array.isArray(v) ? v.join(', ') : v == null ? '' : String(v);

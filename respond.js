@@ -1,5 +1,5 @@
 // Respondent page: index.html?f=<formId>  (private edit link: &e=<token>)
-import { db, fs, configured, $, esc, rand, sha, opts, parseDate, fmtDay, slotText, timeText, sortedSlots, answerText, siteName } from './lib.js';
+import { db, fs, configured, $, esc, rand, sha, opts, parseDate, fmtDay, slotText, timeText, sortedSlots, answerText, siteName, applyTheme } from './lib.js';
 
 const params = new URLSearchParams(location.search);
 const FID = params.get('f') || '';
@@ -279,7 +279,13 @@ function applySeats(snap) {
 if (configured && /^[A-Za-z0-9_-]{1,64}$/.test(FID)) {
   token = params.get('e') || store.get();
   if (params.get('e')) store.set(params.get('e'));
-  fs.onSnapshot(fs.doc(db, 'forms', FID), s => { form = s.exists() ? s.data() : null; formReady = true; drawAll(); }, () => { formReady = true; drawAll(); });
+  // Show the form's look right away from the last visit, then from the live form.
+  try { const t = JSON.parse(localStorage.getItem('theme:' + FID) || 'null'); if (t) applyTheme(document.documentElement, t); } catch {}
+  fs.onSnapshot(fs.doc(db, 'forms', FID), s => {
+    form = s.exists() ? s.data() : null; formReady = true;
+    if (form) { const t = applyTheme(document.documentElement, form.theme); try { localStorage.setItem('theme:' + FID, JSON.stringify(t)); } catch {} }
+    drawAll();
+  }, () => { formReady = true; drawAll(); });
   fs.onSnapshot(fs.collection(db, 'forms', FID, 'seats'), s => { applySeats(s); drawAll(); }, () => {});
   if (token) {
     fs.getDoc(respRef(token)).then(s => {

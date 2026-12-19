@@ -1,5 +1,5 @@
 // Admin page: sign in with Google, build forms, read responses.
-import { app, db, fs, configured, $, esc, rand, TYPES, LISTY, opts, parseDate, ymd, fmtDay, slotText, sortedSlots, fmtStamp, answerText, siteName } from './lib.js';
+import { app, db, fs, configured, $, esc, rand, TYPES, LISTY, opts, parseDate, ymd, fmtDay, slotText, sortedSlots, fmtStamp, answerText, siteName, PRESETS, FONTS, HEADERS, BGS, CORNERS, DEFAULT_THEME, cleanTheme, applyTheme } from './lib.js';
 import { getAuth, GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
 
 const auth = configured ? getAuth(app) : null;
@@ -16,14 +16,14 @@ $('#title').textContent = siteName;
 /* ---------------- templates ---------------- */
 const Q = (type, label, extra = {}) => ({ id: qid(), type, label, required: false, options: [], ...extra });
 const TEMPLATES = {
-  office: { name: 'Appointments / office hours', blurb: 'Time slots, one person each. Names stay private.', make: () => ({ title: 'Office hours', description: 'Pick a time that works for you.', slotQuestion: 'Pick a time', showNames: false, questions: [Q('short', 'Name', { required: true }), Q('email', 'Email', { required: true }), Q('long', 'What would you like to talk about?')] }) },
-  present: { name: 'Presentation sign-up', blurb: 'Dates with one or more presenters each. Names and topics shown.', make: () => ({ title: 'Presentation sign-up', description: 'Choose the day you’ll present.', slotQuestion: 'Pick your presentation date', showNames: true, questions: [Q('short', 'Name', { required: true, public: true }), Q('short', 'Topic', { public: true })] }) },
-  event: { name: 'Event RSVP', blurb: 'Sessions with a capacity, like a workshop with 30 seats.', make: () => ({ title: 'Event RSVP', description: '', slotQuestion: 'Which session will you attend?', showNames: false, slots: [{ id: sid(), date: '', time: '', end: '', label: 'Session', cap: 30 }], questions: [Q('short', 'Name', { required: true }), Q('email', 'Email', { required: true })] }) },
-  days: { name: 'Day sign-up / meal train', blurb: 'One person per day; the calendar shows who’s bringing what.', make: () => ({ title: 'Meal sign-up', description: '', slotQuestion: 'Which day can you help?', showNames: true, questions: [Q('short', 'Name', { required: true, public: true }), Q('short', 'What are you planning to bring?', { required: true, public: true }), Q('long', 'Anything else we should know?')] }) },
+  office: { name: 'Appointments / office hours', blurb: 'Time slots, one person each. Names stay private.', make: () => ({ theme: { accent: '#1f3a68', header: 'solid', font: 'modern' }, title: 'Office hours', description: 'Pick a time that works for you.', slotQuestion: 'Pick a time', showNames: false, questions: [Q('short', 'Name', { required: true }), Q('email', 'Email', { required: true }), Q('long', 'What would you like to talk about?')] }) },
+  present: { name: 'Presentation sign-up', blurb: 'Dates with one or more presenters each. Names and topics shown.', make: () => ({ theme: { accent: '#4d1979', header: 'gradient', font: 'modern' }, title: 'Presentation sign-up', description: 'Choose the day you’ll present.', slotQuestion: 'Pick your presentation date', showNames: true, questions: [Q('short', 'Name', { required: true, public: true }), Q('short', 'Topic', { public: true })] }) },
+  event: { name: 'Event RSVP', blurb: 'Sessions with a capacity, like a workshop with 30 seats.', make: () => ({ theme: { accent: '#9b1c31', header: 'gradient', font: 'bold' }, title: 'Event RSVP', description: '', slotQuestion: 'Which session will you attend?', showNames: false, slots: [{ id: sid(), date: '', time: '', end: '', label: 'Session', cap: 30 }], questions: [Q('short', 'Name', { required: true }), Q('email', 'Email', { required: true })] }) },
+  days: { name: 'Day sign-up / meal train', blurb: 'One person per day; the calendar shows who’s bringing what.', make: () => ({ theme: { accent: '#c2410c', header: 'light', font: 'friendly', bg: 'tint' }, title: 'Meal sign-up', description: '', slotQuestion: 'Which day can you help?', showNames: true, questions: [Q('short', 'Name', { required: true, public: true }), Q('short', 'What are you planning to bring?', { required: true, public: true }), Q('long', 'Anything else we should know?')] }) },
   survey: { name: 'Survey', blurb: 'Questions only, no slots.', make: () => ({ title: 'Survey', description: '', slotQuestion: '', showNames: false, questions: [Q('short', 'Name'), Q('scale', 'How useful was this?', { low: 'Not useful', high: 'Very useful' }), Q('long', 'Comments')] }) },
   blank: { name: 'Blank form', blurb: 'Start from nothing.', make: () => ({ title: 'Untitled form', description: '', slotQuestion: '', showNames: false, questions: [Q('short', '')] }) },
 };
-const fresh = t => { const d = { id: null, open: true, slotRequired: true, thanks: 'Thanks — you’re signed up.', slots: [], ...t }; d.slotsOn = !!d.slotQuestion || d.slots.length > 0; return d; };
+const fresh = t => { const d = { id: null, open: true, slotRequired: true, thanks: 'Thanks — you’re signed up.', slots: [], ...t }; d.theme = cleanTheme(t.theme); d.slotsOn = !!d.slotQuestion || d.slots.length > 0; return d; };
 
 /* ---------------- shell ---------------- */
 function shell() {
@@ -67,7 +67,7 @@ function drawForms() {
   if (!forms.length) { $('#app').innerHTML = '<div class="panel"><h2>No forms yet</h2><p>Start one from a template.</p><div class="bar"><a href="#new"><button class="pri" tabindex="-1">New form</button></a></div></div>'; return; }
   $('#app').innerHTML = `<h2 style="font-size:26px">Your forms</h2>${forms.map(f => {
     const n = Object.keys(f.slots || {}).length;
-    return `<div class="card"><div class="acts"><h3>${esc(f.title || 'Untitled')}</h3><span class="pill ${f.open ? 'on' : ''}">${f.open ? 'Open' : 'Closed'}</span><span class="sp"></span><span class="note" style="margin:0">${n ? `${n} slot${n === 1 ? '' : 's'}` : 'Survey'} · edited ${esc(fmtStamp(f.updatedAt))}</span></div>
+    return `<div class="card"><div class="acts"><span class="dot" style="background:${cleanTheme(f.theme).accent}"></span><h3>${esc(f.title || 'Untitled')}</h3><span class="pill ${f.open ? 'on' : ''}">${f.open ? 'Open' : 'Closed'}</span><span class="sp"></span><span class="note" style="margin:0">${n ? `${n} slot${n === 1 ? '' : 's'}` : 'Survey'} · edited ${esc(fmtStamp(f.updatedAt))}</span></div>
       <div class="copy"><input type="text" readonly value="${esc(shareLink(f.id))}" aria-label="Link to share"><button data-copy="${esc(shareLink(f.id))}">Copy link</button></div>
       <div class="acts"><a href="#responses-${esc(f.id)}"><button class="pri" tabindex="-1">Responses</button></a><a href="#edit-${esc(f.id)}"><button tabindex="-1">Edit</button></a><button data-toggle="${esc(f.id)}">${f.open ? 'Close form' : 'Reopen form'}</button><button data-dup="${esc(f.id)}">Duplicate</button><span class="sp"></span><button data-delform="${esc(f.id)}">Delete</button></div></div>`;
   }).join('')}`;
@@ -87,6 +87,7 @@ async function openEdit(id) {
   seats.docs.forEach(s => { if (!s.data().vacant) { const k = s.id.split('_')[0]; takenBySlot[k] = (takenBySlot[k] || 0) + 1; } });
   draft = { ...d, id, slots: sortedSlots(d).map(({ id, date = '', time = '', end = '', label = '', cap = 1 }) => ({ id, date, time, end, label, cap })), questions: structuredClone(d.questions || []) };
   draft.slotsOn = !!d.slotQuestion || draft.slots.length > 0;
+  draft.theme = cleanTheme(d.theme);
   dirty = false; drawEdit();
 }
 
@@ -102,6 +103,7 @@ function drawEdit() {
     <div class="acts"><label class="chk"><input type="checkbox" id="s-open" data-s="open" ${d.open ? 'checked' : ''}> Accepting sign-ups</label>
     <label class="chk"><input type="checkbox" id="s-names" data-s="showNames" ${d.showNames ? 'checked' : ''}> Show who signed up on the public calendar</label></div>
   </div>
+${lookSection(d)}
 
   <h2 style="font-size:22px;margin-top:26px">Slots</h2>
   <div class="card">
@@ -150,6 +152,44 @@ function drawEdit() {
   <div class="acts"><button data-act="addq">+ Add question</button></div>
   <div class="sticky acts"><button class="pri" data-act="save">Save form</button>${d.id ? `<a href="#responses-${esc(d.id)}"><button tabindex="-1">Responses</button></a>` : ''}<a href="#forms"><button tabindex="-1">Back to forms</button></a><span class="note" id="savenote" style="margin:0">${esc(msg || (dirty ? 'Unsaved changes' : 'All changes saved'))}</span></div>`;
   msg = '';
+  preview();
+}
+function lookSection(d) {
+  const t = d.theme, sel = (k, map) => Object.entries(map).map(([v, n]) => `<option value="${v}" ${t[k] === v ? 'selected' : ''}>${esc(typeof n === 'string' ? n : n.name)}</option>`).join('');
+  return `<h2 style="font-size:22px;margin-top:26px">Look</h2>
+  <div class="card"><div class="lookgrid">
+    <div style="display:grid;gap:12px;align-content:start">
+      <div class="fld"><span>Color</span>
+        <div class="sw">${PRESETS.map(([n, h]) => `<button type="button" class="swatch" data-swatch="${h}" style="background:${h}" title="${esc(n)}" aria-label="${esc(n)}" aria-pressed="${t.accent === h}"></button>`).join('')}</div>
+        <div class="acts" style="margin-top:8px"><input type="color" id="t-accent" data-t="accent" value="${esc(t.accent)}" aria-label="Pick any color"><input type="text" id="t-hex" data-t="hex" value="${esc(t.accent)}" style="max-width:120px" aria-label="Color code" spellcheck="false"><span class="note" style="margin:0">or any color</span></div></div>
+      <label class="fld"><span>Header</span><select id="t-header" data-t="header">${sel('header', HEADERS)}</select></label>
+      <label class="fld" id="imgfld" ${t.header === 'image' ? '' : 'hidden'}><span>Photo link (starts with https://, wide photos work best)</span><input type="text" id="t-image" data-t="image" value="${esc(t.image)}" placeholder="https://…" spellcheck="false"></label>
+      <label class="fld"><span>Font</span><select id="t-font" data-t="font">${sel('font', FONTS)}</select></label>
+      <label class="fld"><span>Background</span><select id="t-bg" data-t="bg">${sel('bg', BGS)}</select></label>
+      <label class="fld"><span>Corners</span><select id="t-corners" data-t="corners">${sel('corners', CORNERS)}</select></label>
+      <button type="button" class="link" data-act="resetlook" style="justify-self:start;padding:0">Reset to the default look</button>
+    </div>
+    <div><span class="note" style="margin:0 0 6px;display:block">Preview</span>
+      <div id="pv" class="themed" inert>
+        <header class="top"><div class="pvw"><h1 id="pv-t">${esc(d.title || 'Untitled form')}</h1><p id="pv-d">${esc(d.description || 'A short description appears here.')}</p></div></header>
+        <div class="pvw" style="padding-top:8px;padding-bottom:20px">
+          <div class="q"><span class="l">${esc(d.slotQuestion || 'Pick a slot')} <span class="req">*</span></span>
+            <label class="opt"><input type="radio" name="pvr" checked> Mon, Jan 11 · 10:00 AM</label><label class="opt"><input type="radio" name="pvr"> Wed, Jan 13 · 10:00 AM <small>· 2 of 3 spots left</small></label></div>
+          <div class="q"><span class="l">Name</span><input type="text" value="Ann Lee"></div>
+          <div class="bar"><button class="pri" type="button">Sign up</button><button type="button">Cancel</button></div>
+          <div class="pvcal"><div class="chip full"><small>Mon</small><span>Ann Lee</span></div><div class="chip part"><small>Wed</small><span>2 of 3 open</span></div><div class="chip open"><small>Fri</small><span>Open</span></div></div>
+        </div>
+      </div>
+    </div>
+  </div></div>`;
+}
+const preview = () => { const pv = $('#pv'); if (pv) applyTheme(pv, draft.theme); };
+function setAccent(h, from) {
+  draft.theme.accent = h.toLowerCase();
+  if (from !== 't-accent') $('#t-accent').value = draft.theme.accent;
+  if (from !== 't-hex') $('#t-hex').value = draft.theme.accent;
+  document.querySelectorAll('.swatch').forEach(b => b.setAttribute('aria-pressed', b.dataset.swatch === draft.theme.accent));
+  preview(); markDirty();
 }
 const markDirty = () => { dirty = true; const n = $('#savenote'); if (n) { n.textContent = 'Unsaved changes'; n.style.color = ''; } };
 
@@ -185,10 +225,11 @@ async function saveForm() {
   });
   for (const k in takenBySlot) if (takenBySlot[k] && !slots[k]) problems.push('A slot with sign-ups was removed. Remove those sign-ups in Responses first.');
   if (!d.title.trim()) problems.push('Give the form a title.');
+  if (d.theme.header === 'image' && d.theme.image && !cleanTheme(d.theme).image) problems.push('The photo link must be a full web address starting with https://');
   if (problems.length) { $('#savenote').textContent = problems[0]; $('#savenote').style.color = 'var(--err)'; return; }
   const slotsOn = d.slotsOn;
   const data = {
-    title: d.title.trim(), description: d.description || '', thanks: d.thanks || '', open: !!d.open, showNames: !!d.showNames,
+    theme: cleanTheme(d.theme), title: d.title.trim(), description: d.description || '', thanks: d.thanks || '', open: !!d.open, showNames: !!d.showNames,
     slotQuestion: slotsOn ? ((d.slotQuestion || '').trim() || 'Pick a slot') : '', slotRequired: d.slotRequired !== false, slots: slotsOn ? slots : {},
     questions: d.questions.map(q => {
       const o = { id: q.id, type: q.type, label: (q.label || '').trim(), required: !!q.required };
@@ -281,7 +322,9 @@ document.addEventListener('click', async e => {
     return;
   }
   if (t.dataset.deladmin) { await fs.deleteDoc(fs.doc(db, 'admins', t.dataset.deladmin)); return; }
+  if (t.dataset.swatch && draft) { setAccent(t.dataset.swatch); return; }
   const a = t.dataset.act; if (!a || (!draft && !['csv', 'orphans'].includes(a))) return;
+  if (a === 'resetlook') { draft.theme = { ...DEFAULT_THEME }; markDirty(); drawEdit(); return; }
   if (a === 'csv') { const blob = new Blob(['\ufeff' + csv()], { type: 'text/csv' }); const u = URL.createObjectURL(blob); const l = document.createElement('a'); l.href = u; l.download = (resp.form.title || 'responses').replace(/[^\w -]+/g, '').trim() + '.csv'; l.click(); setTimeout(() => URL.revokeObjectURL(u), 2000); return; }
   if (a === 'orphans') { const claimed = new Set(resp.rows.flatMap(r => Object.keys(r.seats || {}))); const b = fs.writeBatch(db); resp.seats.filter(s => !s.vacant && !claimed.has(s.id)).slice(0, 450).forEach(s => b.delete(fs.doc(db, 'forms', resp.id, 'seats', s.id))); await b.commit(); return; }
   if (a === 'save') { saveForm(); return; }
@@ -329,8 +372,18 @@ const onEdit = e => {
     else { if (Object.values(takenBySlot).some(Boolean)) { el.checked = true; $('#savenote').textContent = 'This form has sign-ups, so slots can’t be turned off.'; return; } draft.slotsOn = false; draft.slots = []; }
     markDirty(); drawEdit(); return;
   }
+  if (el.dataset.t) {
+    const k = el.dataset.t;
+    if (k === 'accent') return setAccent(el.value, 't-accent');
+    if (k === 'hex') { const v = el.value.trim(); if (/^#?[0-9a-f]{6}$/i.test(v)) setAccent(v.startsWith('#') ? v : '#' + v, 't-hex'); return; }
+    draft.theme[k] = el.value.trim();
+    if (k === 'header') $('#imgfld').hidden = el.value !== 'image';
+    preview(); markDirty(); return;
+  }
   if (el.dataset.s) {
     draft[el.dataset.s] = el.type === 'checkbox' ? el.checked : el.value;
+    if (el.dataset.s === 'title' && $('#pv-t')) $('#pv-t').textContent = el.value || 'Untitled form';
+    if (el.dataset.s === 'description' && $('#pv-d')) $('#pv-d').textContent = el.value || 'A short description appears here.';
     markDirty(); if (el.dataset.s === 'showNames') drawEdit(); return;
   }
   if (el.dataset.sf) { const s = draft.slots[+el.closest('[data-si]').dataset.si]; s[el.dataset.sf] = el.dataset.sf === 'cap' ? el.value : el.value; markDirty(); return; }
