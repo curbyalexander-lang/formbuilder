@@ -1,5 +1,5 @@
 // Respondent page: index.html?f=<formId>  (private edit link: &e=<token>)
-import { db, fs, configured, $, esc, rand, sha, opts, parseDate, fmtDay, slotText, timeText, sortedSlots, answerText, siteName, applyTheme } from './lib.js';
+import { db, fs, configured, $, esc, rand, sha, opts, parseDate, fmtDay, slotText, timeText, fmtTime, sortedSlots, answerText, siteName, applyTheme } from './lib.js';
 
 const params = new URLSearchParams(location.search);
 const FID = params.get('f') || '';
@@ -13,6 +13,17 @@ const store = {
 let form = null, formReady = false, seats = {}, token = null, mine = null, mineReady = false;
 let editing = false, answers = {}, pick = '', errs = {}, busy = false, notice = '', justSaved = false, armedCancel = false;
 let lastKey = '';
+let viewMonth = null, selDay = null; // month calendar picker: 'YYYY-MM' and 'YYYY-MM-DD'
+
+const nowMinutes = () => { const t = new Date(); return t.getHours() * 60 + t.getMinutes(); };
+function slotPast(s) {
+  const d = parseDate(s.date); if (!d) return false;
+  const t = new Date(), today = new Date(t.getFullYear(), t.getMonth(), t.getDate());
+  if (d < today) return true;
+  if (d > today) return false;
+  const m = /^(\d{1,2}):(\d{2})$/.exec(s.time || '');
+  return !!m && +m[1] * 60 + +m[2] <= nowMinutes();
+}
 
 const seatRef = id => fs.doc(db, 'forms', FID, 'seats', id);
 const respRef = t => fs.doc(db, 'forms', FID, 'responses', t);
@@ -23,6 +34,8 @@ const takenIn = id => seats[id] || [];
 const spotsLeft = s => (s.cap || 1) - takenIn(s.id).length + (mySlot() === s.id ? 1 : 0);
 const pubQs = () => (form?.questions || []).filter(q => q.public);
 const editLink = () => `${location.origin}${location.pathname}?f=${encodeURIComponent(FID)}&e=${encodeURIComponent(token)}`;
+const available = s => mySlot() === s.id || (spotsLeft(s) > 0 && !slotPast(s));
+const useCal = () => form?.picker === 'calendar' && sortedSlots(form).some(s => parseDate(s.date));
 const fillable = () => form && form.open && !busy && (!mine || editing);
 
 /* ---------------- rendering ---------------- */
@@ -32,8 +45,10 @@ function head() {
   document.title = form?.title ? `${form.title} · ${siteName}` : siteName;
 }
 
-function slotPicker() {
-  const list = sortedSlots(form).filter(s => spotsLeft(s) > 0);
+function slotPicker() { return useCal() ? calPicker() : listPicker(sortedSlots(form)); }
+
+function listPicker(slots) {
+  const list = slots.filter(available);
   if (!list.length) return '<p class="err">Every slot is full.</p>';
   let lastDate = null;
   return list.map(s => {
@@ -45,6 +60,62 @@ function slotPicker() {
     const extra = mySlot() === s.id ? 'your current slot' : (s.cap || 1) > 1 ? `${left} of ${s.cap} spots left` : '';
     return `${group}<label class="opt"><input type="radio" name="slot" id="slot-${esc(s.id)}" value="${esc(s.id)}" ${pick === s.id ? 'checked' : ''}><span>${esc(text)} ${extra ? `<small>· ${esc(extra)}</small>` : ''}</span></label>`;
   }).join('');
+}
+
+// Month calendar: highlighted days have open slots; choosing a day shows its times.
+const ymdKey = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+function calData() {
+  const all = sortedSlots(form), byDay = {};
+  all.filter(s => parseDate(s.date)).forEach(s => (byDay[s.date] ??= []).push(s));
+  const days = Object.keys(byDay).sort();
+  return { all, byDay, days, openDays: days.filter(k => byDay[k].some(available)), months: [...new Set(days.map(k => k.slice(0, 7)))] };
+}
+function calPicker() {
+  const { all, byDay, days, openDays, months } = calData();
+  const pickDate = pick && form.slots?.[pick]?.date;
+  if (!viewMonth || !months.includes(viewMonth)) {
+    const start = pickDate || openDays[0] || days[0];
+    viewMonth = start.slice(0, 7);
+    selDay = pickDate || openDays.find(k => k.startsWith(viewMonth)) || null;
+  }
+  const [y, m] = viewMonth.split('-').map(Number), first = new Date(y, m - 1, 1), count = new Date(y, m, 0).getDate();
+  const today = ymdKey(new Date()), mi = months.indexOf(viewMonth);
+  const cells = Array.from({ length: first.getDay() }, () => '<div class="mc pad"></div>');
+  for (let n = 1; n <= count; n++) {
+    const k = `${viewMonth}-${String(n).padStart(2, '0')}`, its = byDay[k];
+    if (!its) { cells.push(`<div class="mc${k === today ? ' today' : ''}"><span class="n">${n}</span></div>`); continue; }
+    const open = its.filter(s => available(s) && mySlot() !== s.id).length, mine = its.some(s => s.id === mySlot());
+    const state = open ? 'open' : mine ? 'open' : 'full';
+    const word = open ? `${open} open` : mine ? 'yours' : 'Full';
+    cells.push(`<button type="button" class="mc has ${state}${k === today ? ' today' : ''}" data-day="${k}" aria-pressed="${selDay === k}" aria-label="${esc(fmtDay(parseDate(k)))}: ${esc(word)}"><span class="n">${n}</span><span class="c">${esc(word)}</span>${pick && its.some(s => s.id === pick) ? '<span class="dotpick" aria-hidden="true"></span>' : ''}</button>`);
+  }
+  const monthOpen = openDays.some(k => k.startsWith(viewMonth));
+  const nextOpen = openDays.find(k => k.slice(0, 7) > viewMonth);
+  let panel;
+  if (selDay && byDay[selDay]) {
+    const its = byDay[selDay];
+    panel = `<h4>${esc(parseDate(selDay).toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' }))}</h4><div class="times">${its.map(s => {
+      const t = fmtTime(s.time) || s.label || 'All day', sub = [s.end && s.time ? `to ${fmtTime(s.end)}` : '', s.time ? s.label : ''].filter(Boolean).join(' · '), left = spotsLeft(s), cap = s.cap || 1;
+      if (!available(s)) {
+        const who = form.showNames ? takenIn(s.id).map(x => pubQs().map(q => x.pub?.[q.id]).filter(Boolean).join(' · ')).filter(Boolean).join(', ') : '';
+        return `<span class="tp off"><b>${esc(t)}</b><small>${esc(slotPast(s) ? 'Past' : who || 'Taken')}</small></span>`;
+      }
+      const note = [sub, mySlot() === s.id ? 'your current slot' : cap > 1 ? `${left} of ${cap} left` : ''].filter(Boolean).join(' · ');
+      return `<label class="tp"><input type="radio" name="slot" id="slot-${esc(s.id)}" value="${esc(s.id)}" ${pick === s.id ? 'checked' : ''}><b>${esc(t)}</b>${note ? `<small>${esc(note)}</small>` : ''}</label>`;
+    }).join('')}</div>`;
+  } else panel = `<p class="note" style="margin:0">${monthOpen ? 'Choose a highlighted day to see its open times.' : 'No open times this month.'}${!monthOpen && nextOpen ? ` <button type="button" class="link" data-jump="${nextOpen}">Go to the next open day</button>` : ''}</p>`;
+  const undated = all.filter(s => !parseDate(s.date));
+  return `<div class="mcal">
+    <div class="mhead"><button type="button" data-mon="-1" ${mi <= 0 ? 'disabled' : ''} aria-label="Previous month">‹</button><h3 aria-live="polite">${esc(first.toLocaleDateString([], { month: 'long', year: 'numeric' }))}</h3><button type="button" data-mon="1" ${mi >= months.length - 1 ? 'disabled' : ''} aria-label="Next month">›</button></div>
+    <div class="mgrid">${['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d, i) => `<div class="mdow" aria-hidden="true">${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][i]}</div>`).join('')}${cells.join('')}</div>
+    <div class="mpanel">${panel}</div>
+    ${undated.length ? `<div class="daygroup">Other options</div>${listPicker(undated)}` : ''}
+  </div>`;
+}
+function setMonth(k, focusSel) {
+  const box = $('#slotbox'); if (!box) return;
+  box.innerHTML = slotPicker();
+  if (focusSel) box.querySelector(focusSel)?.focus();
 }
 
 function field(q) {
@@ -97,17 +168,18 @@ function draw(force) {
 function patchSlots() {
   const box = $('#slotbox');
   if (!box || !hasSlots()) return;
-  if (pick && !sortedSlots(form).some(s => s.id === pick && spotsLeft(s) > 0) && !busy) {
+  if (pick && !sortedSlots(form).some(s => s.id === pick && available(s)) && !busy) {
     pick = ''; errs.slot = 'That slot just filled up. Please pick another.'; draw(true); return;
   }
   const had = box.contains(document.activeElement);
   box.innerHTML = slotPicker();
-  if (had) box.querySelector('input:checked, input')?.focus();
+  const day = document.activeElement?.dataset?.day;
+  if (had) (day ? box.querySelector(`[data-day="${day}"]`) : box.querySelector('input:checked, input'))?.focus();
 }
 
 function drawCal() {
   const el = $('#cal');
-  if (!form || !hasSlots()) { el.innerHTML = ''; return; }
+  if (!form || !hasSlots() || useCal()) { el.innerHTML = ''; return; }
   const all = sortedSlots(form), dated = all.filter(s => parseDate(s.date)), undated = all.filter(s => !parseDate(s.date));
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const can = fillable();
@@ -243,9 +315,17 @@ async function cancelSignup() {
 document.addEventListener('click', e => {
   const t = e.target.closest('button'); if (!t) return;
   if (t.id === 'copyLink') { navigator.clipboard?.writeText(editLink()).then(() => { t.textContent = 'Copied'; }, () => { $('#elink').select(); }); return; }
-  if (t.id === 'edit') { editing = true; justSaved = false; notice = ''; answers = structuredClone(mine.answers || {}); pick = form.slots?.[mySlot()] ? mySlot() : ''; draw(true); drawCal(); return; }
+  if (t.id === 'edit') { viewMonth = null; selDay = null; editing = true; justSaved = false; notice = ''; answers = structuredClone(mine.answers || {}); pick = form.slots?.[mySlot()] ? mySlot() : ''; draw(true); drawCal(); return; }
   if (t.id === 'back') { editing = false; errs = {}; draw(true); drawCal(); return; }
   if (t.id === 'cancel') { if (!armedCancel) { armedCancel = true; draw(true); setTimeout(() => { if (armedCancel) { armedCancel = false; draw(true); } }, 5000); return; } cancelSignup(); return; }
+  if (t.dataset.day) { selDay = t.dataset.day; setMonth(selDay, `[data-day="${selDay}"]`); return; }
+  if (t.dataset.mon) {
+    const { months, openDays } = calData(), i = months.indexOf(viewMonth) + +t.dataset.mon;
+    if (i < 0 || i >= months.length) return;
+    viewMonth = months[i]; selDay = (pick && form.slots?.[pick]?.date?.startsWith(viewMonth) && form.slots[pick].date) || openDays.find(k => k.startsWith(viewMonth)) || null;
+    setMonth(viewMonth, `[data-mon="${t.dataset.mon}"]`); return;
+  }
+  if (t.dataset.jump) { viewMonth = t.dataset.jump.slice(0, 7); selDay = t.dataset.jump; setMonth(selDay, `[data-day="${selDay}"]`); return; }
   if (t.dataset.pick) {
     pick = t.dataset.pick; delete errs.slot; draw(true);
     const r = document.getElementById('slot-' + pick); r?.scrollIntoView({ behavior: 'smooth', block: 'center' }); r?.focus({ preventScroll: true });

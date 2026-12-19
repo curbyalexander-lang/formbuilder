@@ -114,3 +114,31 @@ input[type=color]{width:56px;height:44px;padding:3px;border:1px solid var(--rule
 #pv .q{padding:14px 0}.pvw{padding:0 18px}
 .pvcal{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:18px}
 .dot{width:14px;height:14px;border-radius:50%;flex:none}
+
+/* month calendar slot picker */
+.mcal{border:1px solid var(--rule);border-radius:var(--r2);padding:14px;margin-top:6px}
+.mhead{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
+.mhead h3{font-size:20px;font-weight:var(--wh)}
+.mhead button{width:44px;padding:0;font-size:22px;line-height:1}
+.mgrid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.mdow{font-size:12px;font-weight:600;color:var(--mute);text-align:center;padding:2px 0}
+.mc{min-height:56px;border-radius:var(--ri);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;padding:4px 2px;position:relative;color:var(--mute)}
+.mc .n{font-size:15px}.mc .c{font-size:11px;line-height:1.1}
+.mc.today .n{text-decoration:underline;text-underline-offset:3px}
+button.mc{border:1px solid var(--rule);background:var(--bg);color:var(--ink);min-height:56px}
+button.mc.open{background:var(--soft);border-color:var(--accent);color:var(--ink)}
+button.mc.open .n{font-weight:700}button.mc.open .c{color:var(--accent-ink);font-weight:600}
+button.mc.full{opacity:.6}button.mc.full .c{color:var(--mute)}
+button.mc[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+button.mc[aria-pressed=true] .c{color:var(--on-accent)}
+.dotpick{position:absolute;top:5px;right:6px;width:7px;height:7px;border-radius:50%;background:currentColor}
+.mpanel{margin-top:14px;padding-top:12px;border-top:1px solid var(--rule)}
+.mpanel h4{margin:0 0 10px;font-size:16px}
+.times{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px}
+.tp{position:relative;display:flex;flex-direction:column;justify-content:center;min-height:52px;padding:6px 12px;border:1.5px solid var(--accent);border-radius:var(--ri);cursor:pointer}
+.tp input{position:absolute;opacity:0;pointer-events:none}
+.tp b{font-weight:600;font-size:15px}.tp small{font-size:12px;opacity:.8}
+.tp:has(input:checked){background:var(--accent);color:var(--on-accent)}
+.tp:has(input:focus-visible){outline:3px solid var(--accent-ink);outline-offset:2px}
+.tp.off{border:1px dashed var(--rule);color:var(--mute);cursor:default}
+@media(max-width:480px){.mcal{padding:10px}.mc .c{font-size:10px}.mgrid{gap:3px}.times{grid-template-columns:repeat(3,minmax(0,1fr))}.tp{padding:6px 8px}}

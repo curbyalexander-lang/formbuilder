@@ -48,7 +48,10 @@ A reusable sign-up and form tool that runs on **GitHub Pages + Firebase**, both 
 3. Add slots one at a time, or use **Generate many slots at once**:
    - *Office hours:* Jan 11–Apr 30, Mon/Wed, 2:00–4:00 PM, 15 minutes each, capacity 1.
    - *Meal train or presentation days:* pick the dates and leave the times blank for one slot per day.
-4. Click **Save form**. Then use **Copy link** on the Forms list and send it out.
+4. Under **How people pick a slot**, choose:
+   - **List of every slot** for a handful of options; or
+   - **Month calendar**, best for many slots like office hours. People see one month at a time with the days that have openings highlighted, pick a day, then pick from that day's open times. Taken and past times show as unavailable.
+5. Click **Save form**. Then use **Copy link** on the Forms list and send it out.
 
 ## Changing a form's look
 

@@ -4,7 +4,7 @@ import { getAuth, GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signO
 
 const auth = configured ? getAuth(app) : null;
 let user = null, isAdmin = null, forms = [], unsubs = [], route = '', draft = null, dirty = false, takenBySlot = {}, msg = '';
-let resp = { id: null, form: null, rows: [], seats: [] };
+let resp = { id: null, form: null, rows: [], seats: [] }, genOpen = false;
 
 const qid = () => 'q' + rand(6);
 const sid = () => 's' + rand(6);
@@ -16,7 +16,7 @@ $('#title').textContent = siteName;
 /* ---------------- templates ---------------- */
 const Q = (type, label, extra = {}) => ({ id: qid(), type, label, required: false, options: [], ...extra });
 const TEMPLATES = {
-  office: { name: 'Appointments / office hours', blurb: 'Time slots, one person each. Names stay private.', make: () => ({ theme: { accent: '#1f3a68', header: 'solid', font: 'modern' }, title: 'Office hours', description: 'Pick a time that works for you.', slotQuestion: 'Pick a time', showNames: false, questions: [Q('short', 'Name', { required: true }), Q('email', 'Email', { required: true }), Q('long', 'What would you like to talk about?')] }) },
+  office: { name: 'Appointments / office hours', blurb: 'Time slots, one person each. Names stay private.', make: () => ({ theme: { accent: '#1f3a68', header: 'solid', font: 'modern' }, picker: 'calendar', title: 'Office hours', description: 'Pick a time that works for you.', slotQuestion: 'Pick a time', showNames: false, questions: [Q('short', 'Name', { required: true }), Q('email', 'Email', { required: true }), Q('long', 'What would you like to talk about?')] }) },
   present: { name: 'Presentation sign-up', blurb: 'Dates with one or more presenters each. Names and topics shown.', make: () => ({ theme: { accent: '#4d1979', header: 'gradient', font: 'modern' }, title: 'Presentation sign-up', description: 'Choose the day you’ll present.', slotQuestion: 'Pick your presentation date', showNames: true, questions: [Q('short', 'Name', { required: true, public: true }), Q('short', 'Topic', { public: true })] }) },
   event: { name: 'Event RSVP', blurb: 'Sessions with a capacity, like a workshop with 30 seats.', make: () => ({ theme: { accent: '#9b1c31', header: 'gradient', font: 'bold' }, title: 'Event RSVP', description: '', slotQuestion: 'Which session will you attend?', showNames: false, slots: [{ id: sid(), date: '', time: '', end: '', label: 'Session', cap: 30 }], questions: [Q('short', 'Name', { required: true }), Q('email', 'Email', { required: true })] }) },
   days: { name: 'Day sign-up / meal train', blurb: 'One person per day; the calendar shows who’s bringing what.', make: () => ({ theme: { accent: '#c2410c', header: 'light', font: 'friendly', bg: 'tint' }, title: 'Meal sign-up', description: '', slotQuestion: 'Which day can you help?', showNames: true, questions: [Q('short', 'Name', { required: true, public: true }), Q('short', 'What are you planning to bring?', { required: true, public: true }), Q('long', 'Anything else we should know?')] }) },
@@ -79,6 +79,7 @@ function drawNew() {
 
 /* ---------------- editor ---------------- */
 async function openEdit(id) {
+  genOpen = false;
   $('#app').innerHTML = '<p class="note">Loading…</p>';
   const [f, seats] = await Promise.all([fs.getDoc(fs.doc(db, 'forms', id)), fs.getDocs(fs.collection(db, 'forms', id, 'seats'))]).catch(() => [null, null]);
   if (!f?.exists()) { $('#app').innerHTML = '<p class="err">Form not found.</p>'; return; }
@@ -111,6 +112,10 @@ ${lookSection(d)}
     ${slotsOn ? `
     <div class="row"><label class="fld"><span>Question above the slots</span><input type="text" id="s-sq" data-s="slotQuestion" value="${esc(d.slotQuestion)}"></label>
     <label class="chk"><input type="checkbox" id="s-sreq" data-s="slotRequired" ${d.slotRequired !== false ? 'checked' : ''}> Picking a slot is required</label></div>
+    <label class="fld" style="max-width:520px"><span>How people pick a slot</span><select id="s-picker" data-s="picker">
+      <option value="list" ${d.picker !== 'calendar' ? 'selected' : ''}>List of every slot</option>
+      <option value="calendar" ${d.picker === 'calendar' ? 'selected' : ''}>Month calendar: pick a day, then a time (best for many slots)</option></select></label>
+    ${d.picker !== 'calendar' && d.slots.length > 20 ? '<p class="note" style="margin:0">With this many slots, the month calendar is easier for people to use.</p>' : ''}
     <p class="note" style="margin:0">Capacity is how many people can take a slot. Full slots disappear from the list.</p>
     <div class="slotrow" style="font-size:13px;color:var(--mute);font-weight:600"><span>Date</span><span>Start</span><span>End</span><span class="lab">Label (optional)</span><span>Capacity</span><span></span></div>
     ${d.slots.map((s, i) => `<div class="slotrow" data-si="${i}">
@@ -122,7 +127,7 @@ ${lookSection(d)}
       <span>${takenBySlot[s.id] ? `<small>${takenBySlot[s.id]} taken</small>` : `<button data-act="delslot" aria-label="Remove slot">✕</button>`}</span>
     </div>`).join('') || '<p class="note">No slots yet. Add one, or generate a batch below.</p>'}
     <div class="acts"><button data-act="addslot">+ Add a slot</button>${d.slots.length ? '<button data-act="clearopen">Remove all empty slots</button>' : ''}</div>
-    <details ${d.slots.length ? '' : 'open'}><summary>Generate many slots at once</summary>
+    <details ${!d.slots.length || genOpen ? 'open' : ''}><summary>Generate many slots at once</summary>
       <div class="row" style="margin-top:8px">
         <label class="fld"><span>From</span><input type="date" id="g-from"></label>
         <label class="fld"><span>To</span><input type="date" id="g-to"></label>
@@ -209,7 +214,9 @@ function generate() {
   if (!add.length) { $('#gnote').textContent = 'No slots matched those days and times.'; return; }
   const total = draft.slots.length + add.length;
   if (total > 400) { $('#gnote').textContent = `That would make ${total} slots; keep it under 400 per form.`; return; }
-  draft.slots.push(...add); markDirty(); drawEdit();
+  const keep = ['g-from', 'g-to', 'g-start', 'g-end', 'g-len', 'g-cap'].map(id => [id, $('#' + id).value]), wds = [...document.querySelectorAll('[data-wd]')].map(x => x.checked);
+  draft.slots.push(...add); genOpen = true; markDirty(); drawEdit();
+  keep.forEach(([id, v]) => { $('#' + id).value = v; }); document.querySelectorAll('[data-wd]').forEach((x, i) => { x.checked = wds[i]; });
   $('#savenote').textContent = `Added ${add.length} slots. Unsaved changes`;
 }
 
@@ -229,7 +236,7 @@ async function saveForm() {
   if (problems.length) { $('#savenote').textContent = problems[0]; $('#savenote').style.color = 'var(--err)'; return; }
   const slotsOn = d.slotsOn;
   const data = {
-    theme: cleanTheme(d.theme), title: d.title.trim(), description: d.description || '', thanks: d.thanks || '', open: !!d.open, showNames: !!d.showNames,
+    theme: cleanTheme(d.theme), picker: d.picker === 'calendar' ? 'calendar' : 'list', title: d.title.trim(), description: d.description || '', thanks: d.thanks || '', open: !!d.open, showNames: !!d.showNames,
     slotQuestion: slotsOn ? ((d.slotQuestion || '').trim() || 'Pick a slot') : '', slotRequired: d.slotRequired !== false, slots: slotsOn ? slots : {},
     questions: d.questions.map(q => {
       const o = { id: q.id, type: q.type, label: (q.label || '').trim(), required: !!q.required };
@@ -384,7 +391,7 @@ const onEdit = e => {
     draft[el.dataset.s] = el.type === 'checkbox' ? el.checked : el.value;
     if (el.dataset.s === 'title' && $('#pv-t')) $('#pv-t').textContent = el.value || 'Untitled form';
     if (el.dataset.s === 'description' && $('#pv-d')) $('#pv-d').textContent = el.value || 'A short description appears here.';
-    markDirty(); if (el.dataset.s === 'showNames') drawEdit(); return;
+    markDirty(); if (el.dataset.s === 'showNames' || el.dataset.s === 'picker') drawEdit(); return;
   }
   if (el.dataset.sf) { const s = draft.slots[+el.closest('[data-si]').dataset.si]; s[el.dataset.sf] = el.dataset.sf === 'cap' ? el.value : el.value; markDirty(); return; }
   const box = el.closest('[data-i]'); if (!box || !el.dataset.f) return;
