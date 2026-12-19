@@ -1,0 +1,94 @@
+rules_version = '2';
+
+// Security rules for the sign-up tool.
+// Paste this whole file into Firebase console > Firestore Database > Rules, then Publish.
+// Change the one email address below to your own Google account first.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ▼ The first admin: your Google account. Other admins are added in the app.
+    function ownerEmail() { return 'curbyalexander@gmail.com'; }
+
+    function isAdmin() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && (request.auth.token.email == ownerEmail()
+            || exists(/databases/$(database)/documents/admins/$(request.auth.token.email)));
+    }
+
+    // Co-admins, one document per Google email address.
+    match /admins/{email} {
+      allow read, write: if isAdmin();
+    }
+
+    match /forms/{formId} {
+      // Anyone with a form's link can load it; only admins can list, create or change forms.
+      allow get: if true;
+      allow list, create, update, delete: if isAdmin();
+
+      function form() { return get(/databases/$(database)/documents/forms/$(formId)).data; }
+      function isOpen() { return form().get('open', false) == true; }
+
+      function okClaim(d, withProof) {
+        return d.keys().hasOnly(['h', 'at', 'pub', 'vacant', 'proof'])
+          && (withProof || !('proof' in d))
+          && d.h is string && d.h.matches('[0-9a-f]{64}')
+          && d.vacant == false
+          && d.at == request.time
+          && (!('pub' in d) || (form().get('showNames', false) == true && d.pub is map && d.pub.size() <= 4));
+      }
+
+      function okRelease(d) {
+        return d.keys().hasOnly(['vacant', 'proof']) && d.vacant == true;
+      }
+
+      function okResponse(d) {
+        return d.keys().hasOnly(['answers', 'seats', 'at', 'updatedAt'])
+          && d.answers is map && d.answers.size() <= 60
+          && d.seats is map && d.seats.size() <= 1
+          && d.updatedAt == request.time;
+      }
+
+      // A person's answers. The document id is the secret in their private edit link,
+      // so only someone holding that link (or an admin) can read, change or cancel it.
+      match /responses/{token} {
+        allow get: if true;
+        allow list: if isAdmin();
+        allow create: if isOpen() && token.size() >= 24
+          && okResponse(request.resource.data) && request.resource.data.at == request.time;
+        allow update: if isAdmin() || (isOpen()
+          && okResponse(request.resource.data) && request.resource.data.at == resource.data.at);
+        allow delete: if isAdmin() || isOpen();
+      }
+
+      // One document per seat: "<slotId>_<n>", n from 0 to the slot's capacity - 1.
+      // A seat can only be claimed if nobody holds it, so capacity can never be exceeded.
+      // A seat stores only a hash of its holder's secret; the secret itself lives in their
+      // private response. Proving the secret lets the holder release or edit the seat.
+      match /seats/{seatId} {
+        function okSeat() {
+          let parts = seatId.split('_');
+          let slots = form().get('slots', {});
+          return parts.size() == 2
+            && parts[0] in slots
+            && parts[1].matches('[0-9]{1,3}')
+            && int(parts[1]) < slots[parts[0]].cap;
+        }
+
+        function proves() {
+          return request.resource.data.get('proof', null) is string
+            && hashing.sha256(request.resource.data.proof).toHexString().lower() == resource.data.h;
+        }
+
+        allow read: if true;
+        allow delete: if isAdmin();
+        allow create: if isOpen() && okSeat() && okClaim(request.resource.data, false);
+        allow update: if isAdmin() || (isOpen() && okSeat() && (
+             (resource.data.get('vacant', false) == true && okClaim(request.resource.data, false))
+          || (proves() && (okClaim(request.resource.data, true) || okRelease(request.resource.data)))
+        ));
+      }
+    }
+  }
+}

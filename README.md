@@ -1,0 +1,81 @@
+# Sign-up tool
+
+A reusable sign-up and form tool that runs on **GitHub Pages + Firebase**, both free. Use it for office hours, presentation days, event RSVPs with a seat limit, meal trains, or plain surveys.
+
+- **Respondents** open a link, fill out the form, and are done. No account and no sign-in.
+- Slots have a **capacity** (1 for an appointment, 30 for a workshop). Full slots disappear from the list, and the database itself refuses an extra sign-up, even if two people click at the same moment.
+- A **live calendar** under each form shows open and filled slots. Per form, you choose whether it shows names (and up to 3 answers, like "what you're bringing") or just "taken."
+- After signing up, each person gets a **private edit link** to change or cancel. Their browser also remembers it.
+- **Admins** sign in with Google at `admin.html` to build forms, generate batches of slots, see responses, download CSV, and add co-admins.
+
+## Files
+
+| File | What it is |
+|---|---|
+| `index.html`, `respond.js` | The page respondents see: `…/?f=FORM_ID` |
+| `admin.html`, `admin.js` | Your dashboard: `…/admin.html` |
+| `lib.js`, `style.css` | Shared code and styles. Change `--accent` in `style.css` to recolor everything. |
+| `config.js` | **You paste your Firebase settings here.** |
+| `firestore.rules` | Database security rules. **You paste these into Firebase.** |
+| `tests/` | Optional automated tests for the security rules |
+
+## Setup (about 15 minutes)
+
+### 1. Firebase project
+1. Go to <https://console.firebase.google.com>, click **Create a project**, and name it (e.g., `signups`). Google Analytics isn't needed. The free **Spark** plan is enough, and no billing is required.
+2. On the project home page, click the **web icon (`</>`)** to add a web app. Give it a nickname; you don't need Firebase Hosting.
+3. Copy the `firebaseConfig` values it shows into **`config.js`**, replacing each `PASTE_…` value.
+
+### 2. Firestore database
+1. In the left menu: **Build → Firestore Database → Create database**.
+2. Choose a location (e.g., `nam5 (United States)`) and start in **production mode**.
+3. Open the **Rules** tab, delete what's there, and paste in the whole of **`firestore.rules`**.
+4. Check that the email near the top is **the Google account you'll sign in with** (currently curbyalexander@gmail.com), then click **Publish**.
+
+### 3. Google sign-in (for admins only)
+1. **Build → Authentication → Get started → Sign-in method → Google → Enable**, pick a support email, and save.
+2. Go to **Authentication → Settings → Authorized domains → Add domain** and enter `YOUR-GITHUB-USERNAME.github.io`.
+
+### 4. GitHub Pages
+1. Create a new repository (e.g., `signups`). It can be public: nothing secret is in these files.
+2. Upload every file in this folder to the repository root (drag and drop on the repo page works). The `tests` folder is optional.
+3. **Settings → Pages → Build and deployment → Deploy from a branch → `main` / `(root)` → Save.**
+4. After a minute your site is live at `https://YOUR-GITHUB-USERNAME.github.io/signups/`.
+
+### 5. First form
+1. Open `https://YOUR-GITHUB-USERNAME.github.io/signups/admin.html` and sign in with Google.
+2. Click **New form** and pick a template: Appointments, Presentation sign-up, Event RSVP, Day sign-up / meal train, Survey, or Blank.
+3. Add slots one at a time, or use **Generate many slots at once**:
+   - *Office hours:* Jan 11–Apr 30, Mon/Wed, 2:00–4:00 PM, 15 minutes each, capacity 1.
+   - *Meal train or presentation days:* pick the dates and leave the times blank for one slot per day.
+4. Click **Save form**. Then use **Copy link** on the Forms list and send it out.
+
+## Day-to-day use
+
+- **Close or reopen a form** from the Forms list. A closed form stops new sign-ups and changes.
+- **Responses**: a table of everyone's answers, sorted by slot, plus **Download CSV** (opens in Excel or Google Sheets).
+  - **Copy edit link** gets a person's private link so you can send it to them if they lost it.
+  - **Remove** deletes a sign-up and frees its slot.
+- **Duplicate** a form to reuse it next semester. The copy starts closed, so you can adjust dates first.
+- **Admins** tab: add a colleague's Google email to let them create forms and read responses too.
+
+## Privacy and limits, in plain terms
+
+- **Anyone with a form's link** can see the form and its calendar. If the form shows names, they see the names and the answers you marked "Show on the public calendar." Every other answer is visible only to admins.
+- **A private edit link is the key to that person's sign-up.** Anyone holding it can change or cancel that one sign-up, so tell people not to share it.
+- Because no sign-in is required, someone could fill slots with fake entries. If that happens:
+  - On the Responses page, remove the fake entries or use **Free them** to clear held spots that have no response.
+  - Closing the form stops it immediately.
+- **No automatic emails.** Sending confirmations would need Firebase's paid plan. Respondents see their confirmation and edit link on screen.
+- The free plan's daily read and write limits are far beyond what classes and events use. See Firebase's pricing page for current numbers.
+- A form can have up to 400 slots, each holding up to 500 people.
+
+## Optional: testing the security rules
+
+The `tests` folder checks the rules against Firebase's local emulator: capacity limits, private responses, edit-link ownership, closed forms, and admin-only actions. It needs Node.js and Java 21 or newer:
+
+```
+cd tests
+npm install
+npm test
+```
