@@ -4,7 +4,7 @@ import { getAuth, GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signO
 
 const auth = configured ? getAuth(app) : null;
 let user = null, isAdmin = null, forms = [], unsubs = [], route = '', draft = null, dirty = false, takenBySlot = {}, msg = '';
-let resp = { id: null, form: null, rows: [], seats: [] }, genOpen = false;
+let resp = { id: null, form: null, rows: [], seats: [] }, genOpen = false, watchStarted = false;
 
 const qid = () => 'q' + rand(6);
 const sid = () => 's' + rand(6);
@@ -36,6 +36,7 @@ function shell() {
 function go() {
   route = (location.hash || '#forms').slice(1);
   stop();
+  if (viewing && route !== 'responses-' + viewing.id) { markSeen(viewing.id); viewing = null; }
   if (!configured) { $('#app').innerHTML = '<div class="panel"><h2>Almost ready</h2><p>Paste your Firebase settings into <code>config.js</code>, then reload.</p></div>'; return; }
   if (!user) { shell(); $('#app').innerHTML = `<div class="panel"><h2>Admin sign-in</h2><p>Sign in with the Google account listed as an admin.</p><div class="bar"><button class="pri" id="in">Sign in with Google</button></div>${msg ? `<p class="err">${esc(msg)}</p>` : ''}</div>`; return; }
   if (isAdmin === null) { $('#app').innerHTML = '<p class="note">Checking access…</p>'; return; }
@@ -55,6 +56,118 @@ addEventListener('hashchange', () => {
 });
 addEventListener('beforeunload', e => { if (dirty) e.preventDefault(); });
 
+/* ---------------- alerts ---------------- */
+// Watches every form's responses while this page is open. Remembers, per form and per browser,
+// what you had seen, so it can show "new since your last visit" badges.
+const live = {};          // formId -> { rows: Map(token -> data), ready, unsub, form }
+const feed = [];          // this session's activity, newest first
+const selfRemoved = new Set();
+let viewing = null;       // { id, prevSeen, prevKnown } while a Responses page is open
+const keep = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+};
+const ms = t => t?.toMillis ? t.toMillis() : t?.seconds ? t.seconds * 1000 : 0;
+function who(form, r) {
+  const qs = form?.questions || [];
+  const nq = qs.find(q => /name/i.test(q.label || '') && ['short', 'long'].includes(q.type)) || qs.find(q => q.type === 'short');
+  const name = (nq && answerText(r?.answers?.[nq.id])) || 'Someone';
+  const seat = Object.keys(r?.seats || {})[0], slot = seat && form?.slots?.[seat.split('_')[0]];
+  return { name, slot: slot ? slotText(slot) : '' };
+}
+const label = (form, r) => { const w = who(form, r); return w.slot ? `${w.name} · ${w.slot}` : w.name; };
+function saveKnown(fid) {
+  const L = live[fid]; if (!L?.ready) return;
+  keep.set('known:' + fid, Object.fromEntries([...L.rows].map(([t, r]) => [t, label(L.form, r)])));
+}
+function markSeen(fid) { keep.set('seen:' + fid, Date.now()); saveKnown(fid); }
+function counts(fid) {
+  const L = live[fid]; if (!L?.ready) return null;
+  const seen = keep.get('seen:' + fid, Date.now()), known = keep.get('known:' + fid, {});
+  let added = 0, changed = 0;
+  for (const r of L.rows.values()) { if (ms(r.at) > seen) added++; else if (ms(r.updatedAt) > seen) changed++; }
+  const cancelled = Object.keys(known).filter(t => !L.rows.has(t)).length;
+  return { added, changed, cancelled };
+}
+function watchForms(list) {
+  const ids = new Set(list.map(f => f.id));
+  for (const f of list) {
+    if (live[f.id]) { live[f.id].form = f; continue; }
+    const L = live[f.id] = { rows: new Map(), ready: false, form: f, unsub: null };
+    L.unsub = fs.onSnapshot(fs.collection(db, 'forms', f.id, 'responses'), snap => onResponses(f.id, snap), () => {});
+  }
+  for (const id of Object.keys(live)) if (!ids.has(id)) { live[id].unsub?.(); delete live[id]; }
+}
+function onResponses(fid, snap) {
+  const L = live[fid]; if (!L) return;
+  if (!L.ready) {
+    snap.docs.forEach(d => L.rows.set(d.id, d.data()));
+    L.ready = true;
+    if (keep.get('seen:' + fid, null) == null) markSeen(fid);   // first time on this browser: start fresh
+  } else {
+    for (const ch of snap.docChanges()) {
+      const id = ch.doc.id;
+      if (ch.type === 'removed') {
+        const old = L.rows.get(id) || ch.doc.data(); L.rows.delete(id);
+        if (selfRemoved.delete(id)) continue;
+        alertEvent(fid, 'cancel', old);
+      } else {
+        const was = L.rows.has(id); L.rows.set(id, ch.doc.data());
+        alertEvent(fid, was ? 'change' : 'new', ch.doc.data());
+      }
+    }
+  }
+  if (viewing?.id === fid) markSeen(fid);
+  refreshBadges();
+}
+const WORDS = { new: 'New sign-up', change: 'Sign-up changed', cancel: 'Sign-up cancelled' };
+function alertEvent(fid, kind, r) {
+  const form = live[fid]?.form, text = label(form, r), title = `${WORDS[kind]}: ${form?.title || 'Form'}`;
+  feed.unshift({ fid, kind, text, title: form?.title || 'Form', at: Date.now() }); feed.length = Math.min(feed.length, 25);
+  toast(title, text, fid);
+  if (keep.get('notify', true) && 'Notification' in window && Notification.permission === 'granted') {
+    try {
+      const n = new Notification(title, { body: text, tag: `${fid}-${kind}-${Date.now()}` });
+      n.onclick = () => { window.focus(); location.hash = '#responses-' + fid; n.close(); };
+    } catch {}
+  }
+}
+function toast(title, text, fid) {
+  let box = $('#toasts');
+  if (!box) { box = document.createElement('div'); box.id = 'toasts'; box.setAttribute('aria-live', 'polite'); document.body.appendChild(box); }
+  const t = document.createElement('div'); t.className = 'toast';
+  t.innerHTML = `<b>${esc(title)}</b><span>${esc(text)}</span><div class="acts"><a href="#responses-${esc(fid)}">View responses</a><span class="sp"></span><button class="link" data-close>Dismiss</button></div>`;
+  t.addEventListener('click', e => { if (e.target.closest('[data-close], a')) t.remove(); });
+  box.prepend(t);
+  setTimeout(() => t.remove(), 12000);
+  while (box.children.length > 4) box.lastChild.remove();
+}
+function refreshBadges() {
+  let total = 0;
+  for (const id of Object.keys(live)) { const c = counts(id); if (c) total += c.added + c.changed + c.cancelled; }
+  document.title = (total ? `(${total}) ` : '') + `${siteName} admin`;
+  const a = document.querySelector('#tabs a[data-r=forms]'); if (a) a.textContent = total ? `Forms (${total} new)` : 'Forms';
+  if (route === 'forms' || route === '') drawForms();
+}
+function badge(fid) {
+  const c = counts(fid); if (!c) return '';
+  const parts = [c.added && `${c.added} new`, c.changed && `${c.changed} changed`, c.cancelled && `${c.cancelled} cancelled`].filter(Boolean);
+  return parts.length ? `<span class="pill alert">${esc(parts.join(' · '))}</span>` : '';
+}
+function alertBar() {
+  const has = 'Notification' in window, perm = has ? Notification.permission : 'unsupported', on = keep.get('notify', true);
+  const state = !has ? 'This browser can’t show desktop notifications, so alerts appear on this page only.'
+    : perm === 'denied' ? 'Desktop notifications are blocked for this site. You can allow them in your browser’s site settings; alerts still appear on this page.'
+    : perm === 'granted' && on ? 'Desktop notifications are on. Keep this page open in a tab (it can be in the background).'
+    : perm === 'granted' ? 'Desktop notifications are paused. Alerts still appear on this page.'
+    : 'Get a desktop notification when someone signs up, changes or cancels, even when this tab is in the background.';
+  const btn = has && perm === 'default' ? '<button class="pri" data-act="notifyon">Turn on desktop notifications</button>'
+    : has && perm === 'granted' ? `<button data-act="notifytoggle">${on ? 'Pause' : 'Resume'} desktop notifications</button>` : '';
+  const items = feed.slice(0, 8).map(e => `<li><a href="#responses-${esc(e.fid)}">${esc(WORDS[e.kind])}</a> · ${esc(e.text)} <span class="note">· ${esc(e.title)} · ${esc(new Date(e.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))}</span></li>`).join('');
+  return `<div class="card alertbar"><div class="acts"><h3>Alerts</h3><span class="sp"></span>${btn}</div><p class="note" style="margin:0">${state}</p>
+    ${items ? `<details open><summary>Since this page opened</summary><ul class="feed">${items}</ul></details>` : ''}</div>`;
+}
+
 /* ---------------- forms list ---------------- */
 function openForms() {
   $('#app').innerHTML = '<p class="note">Loading forms…</p>';
@@ -64,10 +177,10 @@ function openForms() {
   }, () => { $('#app').innerHTML = '<p class="err">Couldn’t load forms.</p>'; }));
 }
 function drawForms() {
-  if (!forms.length) { $('#app').innerHTML = '<div class="panel"><h2>No forms yet</h2><p>Start one from a template.</p><div class="bar"><a href="#new"><button class="pri" tabindex="-1">New form</button></a></div></div>'; return; }
-  $('#app').innerHTML = `<h2 style="font-size:26px">Your forms</h2>${forms.map(f => {
+  if (!forms.length) { $('#app').innerHTML = alertBar() + '<div class="panel" style="margin-top:16px"><h2>No forms yet</h2><p>Start one from a template.</p><div class="bar"><a href="#new"><button class="pri" tabindex="-1">New form</button></a></div></div>'; return; }
+  $('#app').innerHTML = `${alertBar()}<h2 style="font-size:26px;margin-top:20px">Your forms</h2>${forms.map(f => {
     const n = Object.keys(f.slots || {}).length;
-    return `<div class="card"><div class="acts"><span class="dot" style="background:${cleanTheme(f.theme).accent}"></span><h3>${esc(f.title || 'Untitled')}</h3><span class="pill ${f.open ? 'on' : ''}">${f.open ? 'Open' : 'Closed'}</span><span class="sp"></span><span class="note" style="margin:0">${n ? `${n} slot${n === 1 ? '' : 's'}` : 'Survey'} · edited ${esc(fmtStamp(f.updatedAt))}</span></div>
+    return `<div class="card"><div class="acts"><span class="dot" style="background:${cleanTheme(f.theme).accent}"></span><h3>${esc(f.title || 'Untitled')}</h3><span class="pill ${f.open ? 'on' : ''}">${f.open ? 'Open' : 'Closed'}</span>${badge(f.id)}<span class="sp"></span><span class="note" style="margin:0">${n ? `${n} slot${n === 1 ? '' : 's'}` : 'Survey'} · edited ${esc(fmtStamp(f.updatedAt))}</span></div>
       <div class="copy"><input type="text" readonly value="${esc(shareLink(f.id))}" aria-label="Link to share"><button data-copy="${esc(shareLink(f.id))}">Copy link</button></div>
       <div class="acts"><a href="#responses-${esc(f.id)}"><button class="pri" tabindex="-1">Responses</button></a><a href="#edit-${esc(f.id)}"><button tabindex="-1">Edit</button></a><button data-toggle="${esc(f.id)}">${f.open ? 'Close form' : 'Reopen form'}</button><button data-dup="${esc(f.id)}">Duplicate</button><span class="sp"></span><button data-delform="${esc(f.id)}">Delete</button></div></div>`;
   }).join('')}`;
@@ -261,6 +374,8 @@ async function saveForm() {
 /* ---------------- responses ---------------- */
 function openResponses(id) {
   resp = { id, form: null, rows: [], seats: [] };
+  viewing = { id, prevSeen: keep.get('seen:' + id, Date.now()), prevKnown: keep.get('known:' + id, {}) };
+  if (live[id]?.ready) { markSeen(id); refreshBadges(); }
   $('#app').innerHTML = '<p class="note">Loading responses…</p>';
   unsubs.push(fs.onSnapshot(fs.doc(db, 'forms', id), s => { resp.form = s.exists() ? s.data() : null; drawResponses(); }));
   unsubs.push(fs.onSnapshot(fs.collection(db, 'forms', id, 'responses'), s => { resp.rows = s.docs.map(d => ({ token: d.id, ...d.data() })); drawResponses(); }, () => { $('#app').innerHTML = '<p class="err">Couldn’t load responses.</p>'; }));
@@ -290,7 +405,15 @@ function drawResponses() {
   <p style="font-size:18px;margin:18px 0 0"><b style="font-size:34px;color:var(--accent)">${rows.length}</b> response${rows.length === 1 ? '' : 's'}${slots.length ? ` · ${held.size} of ${capTotal} spots filled` : ''}</p>
   ${orphans.length ? `<p class="note">${orphans.length} spot${orphans.length === 1 ? ' is' : 's are'} held without a response (an interrupted sign-up or spam). <button class="link" data-act="orphans">Free ${orphans.length === 1 ? 'it' : 'them'}</button></p>` : ''}
   <div class="bar">${rows.length ? '<button class="pri" data-act="csv">Download CSV</button>' : ''}</div>
-  ${rows.length ? `<div class="scroll"><table><thead><tr>${head.map(h => `<th>${esc(h)}</th>`).join('')}<th></th></tr></thead><tbody>${data.map((row, i) => `<tr>${row.map(c => `<td>${esc(c)}</td>`).join('')}<td class="act"><button data-elink="${esc(rows[i].r.token)}" title="Copy this person’s private edit link to send them">Copy edit link</button> <button data-delresp="${esc(rows[i].r.token)}">Remove</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="panel" style="margin-top:16px"><p style="margin:0">No responses yet. Share the link above.</p></div>'}`;
+  ${cancelledSince(rows)}
+  ${rows.length ? `<div class="scroll"><table><thead><tr>${head.map(h => `<th>${esc(h)}</th>`).join('')}<th></th></tr></thead><tbody>${data.map((row, i) => `<tr class="${rowTag(rows[i].r)}">${row.map((c, j) => `<td>${j === 0 && rowTag(rows[i].r) ? `<span class="pill alert">${rowTag(rows[i].r) === 'is-new' ? 'New' : 'Changed'}</span> ` : ''}${esc(c)}</td>`).join('')}<td class="act"><button data-elink="${esc(rows[i].r.token)}" title="Copy this person’s private edit link to send them">Copy edit link</button> <button data-delresp="${esc(rows[i].r.token)}">Remove</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="panel" style="margin-top:16px"><p style="margin:0">No responses yet. Share the link above.</p></div>'}`;
+}
+const rowTag = r => !viewing || viewing.id !== resp.id ? '' : ms(r.at) > viewing.prevSeen ? 'is-new' : ms(r.updatedAt) > viewing.prevSeen ? 'is-changed' : '';
+function cancelledSince(rows) {
+  if (!viewing || viewing.id !== resp.id) return '';
+  const now = new Set(resp.rows.map(r => r.token));
+  const gone = Object.entries(viewing.prevKnown).filter(([t]) => !now.has(t) && !selfRemoved.has(t)).map(([, l]) => l);
+  return gone.length ? `<p class="note">Cancelled since your last visit: ${gone.map(esc).join('; ')}</p>` : '';
 }
 function csv() {
   const { head, data } = table(), c = v => `"${String(v).replace(/"/g, '""')}"`;
@@ -313,7 +436,7 @@ function openAdmins() {
 document.addEventListener('click', async e => {
   const t = e.target.closest('button'); if (!t) return;
   if (t.id === 'in') { msg = ''; try { await signInWithPopup(auth, new GoogleAuthProvider()); } catch (err) { msg = err?.code === 'auth/unauthorized-domain' ? 'This web address isn’t on Firebase’s authorized domains yet (see the README).' : 'Sign-in didn’t finish. Try again.'; go(); } return; }
-  if (t.id === 'out') { await signOut(auth); return; }
+  if (t.id === 'out') { Object.values(live).forEach(L => L.unsub?.()); Object.keys(live).forEach(k => delete live[k]); watchStarted = false; await signOut(auth); return; }
   if (t.dataset.copy) { navigator.clipboard?.writeText(t.dataset.copy).then(() => { t.textContent = 'Copied'; setTimeout(() => t.textContent = 'Copy link', 1500); }); return; }
   if (t.dataset.elink) { const l = new URL(`./?f=${encodeURIComponent(resp.id)}&e=${encodeURIComponent(t.dataset.elink)}`, location.href).href; navigator.clipboard?.writeText(l).then(() => { t.textContent = 'Copied'; setTimeout(() => t.textContent = 'Copy edit link', 1500); }); return; }
   if (await confirmTwice(t)) return;
@@ -321,7 +444,7 @@ document.addEventListener('click', async e => {
   if (t.dataset.dup) { const { id, ...f } = forms.find(x => x.id === t.dataset.dup); const nid = rand(10); await fs.setDoc(fs.doc(db, 'forms', nid), { ...f, title: 'Copy of ' + f.title, open: false, createdAt: fs.serverTimestamp(), updatedAt: fs.serverTimestamp(), createdBy: user.email }); return; }
   if (t.dataset.delform) { t.disabled = true; await deleteForm(t.dataset.delform); return; }
   if (t.dataset.delresp) {
-    const r = resp.rows.find(x => x.token === t.dataset.delresp); t.disabled = true;
+    const r = resp.rows.find(x => x.token === t.dataset.delresp); t.disabled = true; selfRemoved.add(r.token);
     const b = fs.writeBatch(db);
     Object.keys(r.seats || {}).forEach(s => b.delete(fs.doc(db, 'forms', resp.id, 'seats', s)));
     b.delete(fs.doc(db, 'forms', resp.id, 'responses', r.token));
@@ -330,8 +453,10 @@ document.addEventListener('click', async e => {
   }
   if (t.dataset.deladmin) { await fs.deleteDoc(fs.doc(db, 'admins', t.dataset.deladmin)); return; }
   if (t.dataset.swatch && draft) { setAccent(t.dataset.swatch); return; }
-  const a = t.dataset.act; if (!a || (!draft && !['csv', 'orphans'].includes(a))) return;
+  const a = t.dataset.act; if (!a || (!draft && !['csv', 'orphans', 'notifyon', 'notifytoggle'].includes(a))) return;
   if (a === 'resetlook') { draft.theme = { ...DEFAULT_THEME }; markDirty(); drawEdit(); return; }
+  if (a === 'notifyon') { try { await Notification.requestPermission(); } catch {} keep.set('notify', true); drawForms(); return; }
+  if (a === 'notifytoggle') { keep.set('notify', !keep.get('notify', true)); drawForms(); return; }
   if (a === 'csv') { const blob = new Blob(['\ufeff' + csv()], { type: 'text/csv' }); const u = URL.createObjectURL(blob); const l = document.createElement('a'); l.href = u; l.download = (resp.form.title || 'responses').replace(/[^\w -]+/g, '').trim() + '.csv'; l.click(); setTimeout(() => URL.revokeObjectURL(u), 2000); return; }
   if (a === 'orphans') { const claimed = new Set(resp.rows.flatMap(r => Object.keys(r.seats || {}))); const b = fs.writeBatch(db); resp.seats.filter(s => !s.vacant && !claimed.has(s.id)).slice(0, 450).forEach(s => b.delete(fs.doc(db, 'forms', resp.id, 'seats', s.id))); await b.commit(); return; }
   if (a === 'save') { saveForm(); return; }
@@ -413,5 +538,6 @@ if (configured) {
     try { await fs.getDocs(fs.query(fs.collection(db, 'forms'), fs.limit(1))); isAdmin = true; }
     catch { isAdmin = false; }
     go();
+    if (isAdmin && !watchStarted) { watchStarted = true; fs.onSnapshot(fs.collection(db, 'forms'), s => { const list = s.docs.map(d => ({ id: d.id, ...d.data() })); watchForms(list); if (!forms.length) forms = list.sort((a, b) => (b.updatedAt?.seconds || 0) - (a.updatedAt?.seconds || 0)); }, () => {}); }
   });
 } else go();

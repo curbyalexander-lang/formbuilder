@@ -72,6 +72,10 @@ Each template starts with its own look, and **Duplicate** copies the look along 
   - **Copy edit link** gets a person's private link so you can send it to them if they lost it.
   - **Remove** deletes a sign-up and frees its slot.
 - **Duplicate** a form to reuse it next semester. The copy starts closed, so you can adjust dates first.
+- **Alerts**: while `admin.html` is open in a browser tab (it can be in the background), you get a pop-up on the page whenever someone signs up, changes or cancels. Click **Turn on desktop notifications** once on the Forms page to also get your computer's notifications; on a Mac, the browser itself must be allowed to show notifications under System Settings → Notifications.
+  - Each form shows a badge for what's new since you last opened its Responses page, like "2 new · 1 cancelled". The tab title and the Forms tab show the total.
+  - On the Responses page, new and changed sign-ups are highlighted, and cancellations since your last visit are listed by name.
+  - "Last visit" is remembered per browser, so your laptop and phone keep separate counts.
 - **Admins** tab: add a colleague's Google email to let them create forms and read responses too.
 
 ## Privacy and limits, in plain terms

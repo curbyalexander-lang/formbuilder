@@ -142,3 +142,12 @@ button.mc[aria-pressed=true] .c{color:var(--on-accent)}
 .tp:has(input:focus-visible){outline:3px solid var(--accent-ink);outline-offset:2px}
 .tp.off{border:1px dashed var(--rule);color:var(--mute);cursor:default}
 @media(max-width:480px){.mcal{padding:10px}.mc .c{font-size:10px}.mgrid{gap:3px}.times{grid-template-columns:repeat(3,minmax(0,1fr))}.tp{padding:6px 8px}}
+
+/* admin alerts */
+.pill.alert{background:var(--err);color:#fff;font-weight:600}
+tr.is-new td,tr.is-changed td{background:var(--soft)}
+.alertbar h3{font-size:18px}
+.feed{margin:6px 0 0;padding-left:18px;font-size:15px}.feed li{margin:4px 0}.feed .note{font-size:13px}
+#toasts{position:fixed;right:16px;bottom:16px;z-index:50;display:grid;gap:10px;width:min(360px,calc(100vw - 32px))}
+.toast{background:var(--bg);color:var(--ink);border:1px solid var(--rule);border-left:5px solid var(--accent);border-radius:10px;padding:12px 14px;box-shadow:0 8px 28px rgba(0,0,0,.18);display:grid;gap:2px;font-size:15px}
+.toast .acts{margin-top:6px;font-size:14px}.toast button.link{min-height:32px}
