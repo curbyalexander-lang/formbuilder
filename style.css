@@ -10,7 +10,7 @@ button.pri{background:var(--accent);border-color:var(--accent);color:var(--on-ac
 button.link{border:0;background:none;color:var(--accent-ink);padding:0 6px;font-weight:600}
 button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,a:focus-visible{outline:3px solid var(--accent-ink);outline-offset:2px}
 input[type=text],input[type=email],input[type=date],input[type=time],input[type=number],select,textarea{width:100%;font-size:16px;min-height:44px;padding:9px 12px;border:1px solid var(--rule);border-radius:var(--ri);background:var(--bg)}
-textarea{min-height:96px;resize:vertical}
+textarea{min-height:96px;resize:vertical;field-sizing:content;max-height:320px}
 a{color:var(--accent-ink)}
 .wrap{max-width:760px;margin:0 auto;padding:0 18px}
 .wide{max-width:1120px}

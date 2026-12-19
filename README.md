@@ -65,6 +65,10 @@ Each form has a **Look** section in the editor, with a live preview:
 
 Each template starts with its own look, and **Duplicate** copies the look along with the questions. To change the admin page's own color, edit `--accent` at the top of `style.css`.
 
+## Button text
+
+Under **Submit button text** in the editor you can change what the form's button says, like "Submit survey", "Vote" or "RSVP". Leave it blank for the default: "Sign up" on forms with slots, "Submit" on forms without. On forms without slots, the confirmation also says "response" instead of "sign-up" (for example "Change my response").
+
 ## Question types
 
 Short answer, paragraph, email, multiple choice, checkboxes, dropdown, scale 1–5, date, plus:

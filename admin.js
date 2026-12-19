@@ -1,5 +1,5 @@
 // Admin page: sign in with Google, build forms, read responses.
-import { app, db, fs, configured, $, esc, rand, TYPES, LISTY, opts, gridRows, cleanAnswer, parseDate, ymd, fmtDay, slotText, sortedSlots, fmtStamp, answerText, siteName, PRESETS, FONTS, HEADERS, BGS, CORNERS, DEFAULT_THEME, cleanTheme, applyTheme } from './lib.js';
+import { app, db, fs, configured, $, esc, rand, TYPES, LISTY, opts, gridRows, cleanAnswer, parseDate, ymd, fmtDay, slotText, sortedSlots, fmtStamp, answerText, siteName, PRESETS, FONTS, HEADERS, BGS, CORNERS, DEFAULT_THEME, cleanTheme, applyTheme } from './lib.js?v=20261219c';
 import { getAuth, GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
 
 const auth = configured ? getAuth(app) : null;
@@ -20,7 +20,7 @@ const TEMPLATES = {
   present: { name: 'Presentation sign-up', blurb: 'Dates with one or more presenters each. Names and topics shown.', make: () => ({ theme: { accent: '#4d1979', header: 'gradient', font: 'modern' }, title: 'Presentation sign-up', description: 'Choose the day you’ll present.', slotQuestion: 'Pick your presentation date', showNames: true, questions: [Q('short', 'Name', { required: true, public: true }), Q('short', 'Topic', { public: true })] }) },
   event: { name: 'Event RSVP', blurb: 'Sessions with a capacity, like a workshop with 30 seats.', make: () => ({ theme: { accent: '#9b1c31', header: 'gradient', font: 'bold' }, title: 'Event RSVP', description: '', slotQuestion: 'Which session will you attend?', showNames: false, slots: [{ id: sid(), date: '', time: '', end: '', label: 'Session', cap: 30 }], questions: [Q('short', 'Name', { required: true }), Q('email', 'Email', { required: true })] }) },
   days: { name: 'Day sign-up / meal train', blurb: 'One person per day; the calendar shows who’s bringing what.', make: () => ({ theme: { accent: '#c2410c', header: 'light', font: 'friendly', bg: 'tint' }, title: 'Meal sign-up', description: '', slotQuestion: 'Which day can you help?', showNames: true, questions: [Q('short', 'Name', { required: true, public: true }), Q('short', 'What are you planning to bring?', { required: true, public: true }), Q('long', 'Anything else we should know?')] }) },
-  survey: { name: 'Survey', blurb: 'Questions only, no slots.', make: () => ({ title: 'Survey', description: '', slotQuestion: '', showNames: false, questions: [Q('short', 'Name'), Q('scale', 'How useful was this?', { low: 'Not useful', high: 'Very useful' }), Q('grid', 'How satisfied were you with each part?', { rows: ['Content', 'Pace', 'Materials'], options: ['Not satisfied', 'Somewhat', 'Satisfied', 'Very satisfied'] }), Q('rank', 'Rank these topics for next time', { options: ['Topic A', 'Topic B', 'Topic C'] }), Q('long', 'Comments')] }) },
+  survey: { name: 'Survey', blurb: 'Questions only, no slots.', make: () => ({ title: 'Survey', description: '', submitLabel: 'Submit survey', slotQuestion: '', showNames: false, questions: [Q('short', 'Name'), Q('scale', 'How useful was this?', { low: 'Not useful', high: 'Very useful' }), Q('grid', 'How satisfied were you with each part?', { rows: ['Content', 'Pace', 'Materials'], options: ['Not satisfied', 'Somewhat', 'Satisfied', 'Very satisfied'] }), Q('rank', 'Rank these topics for next time', { options: ['Topic A', 'Topic B', 'Topic C'] }), Q('long', 'Comments')] }) },
   blank: { name: 'Blank form', blurb: 'Start from nothing.', make: () => ({ title: 'Untitled form', description: '', slotQuestion: '', showNames: false, questions: [Q('short', '')] }) },
 };
 const fresh = t => { const d = { id: null, open: true, slotRequired: true, thanks: 'Thanks — you’re signed up.', slots: [], ...t }; d.theme = cleanTheme(t.theme); d.slotsOn = !!d.slotQuestion || d.slots.length > 0; return d; };
@@ -214,6 +214,8 @@ function drawEdit() {
     <label class="fld"><span>Title</span><input type="text" id="s-title" data-s="title" value="${esc(d.title)}"></label>
     <label class="fld"><span>Description (shown at the top)</span><textarea id="s-desc" data-s="description" style="min-height:70px">${esc(d.description)}</textarea></label>
     <label class="fld"><span>Message after someone signs up</span><input type="text" id="s-thanks" data-s="thanks" value="${esc(d.thanks)}"></label>
+    <label class="fld"><span>Submit button text</span><input type="text" id="s-submit" data-s="submitLabel" maxlength="40" placeholder="${slotsOn ? 'Sign up' : 'Submit'}" value="${esc(d.submitLabel || '')}"></label>
+    <p class="note" style="margin:-4px 0 0">Leave blank for “${slotsOn ? 'Sign up' : 'Submit'}”. Try “Submit survey”, “Vote” or “RSVP”.</p>
     <div class="acts"><label class="chk"><input type="checkbox" id="s-open" data-s="open" ${d.open ? 'checked' : ''}> Accepting sign-ups</label>
     <label class="chk"><input type="checkbox" id="s-names" data-s="showNames" ${d.showNames ? 'checked' : ''}> Show who signed up on the public calendar</label></div>
   </div>
@@ -260,7 +262,7 @@ ${lookSection(d)}
     <div class="row" style="grid-template-columns:minmax(0,1fr) minmax(0,190px)">
       <input type="text" id="q-${esc(q.id)}-l" data-f="label" placeholder="Question ${i + 1}" aria-label="Question text" value="${esc(q.label)}">
       <select id="q-${esc(q.id)}-t" data-f="type" aria-label="Question type">${Object.entries(TYPES).map(([k, v]) => `<option value="${k}" ${q.type === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
-    ${q.type === 'grid' ? `<div class="row"><label class="fld"><span>Rows (the things being rated), one per line</span><textarea id="q-${esc(q.id)}-rw" data-f="rows">${esc((q.rows || []).join('\n'))}</textarea></label><label class="fld"><span>Columns (the choices), one per line</span><textarea id="q-${esc(q.id)}-o" data-f="options">${esc((q.options || []).join('\n'))}</textarea></label></div><p class="note" style="margin:0">People pick one column for each row. Required means every row needs an answer.</p>`
+    ${q.type === 'grid' ? `<div class="row"><label class="fld"><span>Rows (the things being rated), one per line</span><textarea id="q-${esc(q.id)}-rw" data-f="rows" rows="${Math.max(4, (q.rows || []).length + 1)}">${esc((q.rows || []).join('\n'))}</textarea></label><label class="fld"><span>Columns (the choices), one per line</span><textarea id="q-${esc(q.id)}-o" data-f="options" rows="${Math.max(4, (q.options || []).length + 1)}">${esc((q.options || []).join('\n'))}</textarea></label></div><p class="note" style="margin:0">People pick one column for each row. Required means every row needs an answer.</p>`
       : LISTY.includes(q.type) ? `<label class="fld"><span>${q.type === 'rank' ? 'Items to rank, one per line' : 'Options, one per line'}</span><textarea id="q-${esc(q.id)}-o" data-f="options">${esc((q.options || []).join('\n'))}</textarea></label>` : ''}
     ${q.type === 'rank' ? `<label class="chk"><input type="checkbox" id="q-${esc(q.id)}-sh" data-f="shuffle" ${q.shuffle ? 'checked' : ''}> Shuffle the starting order for each person (avoids favoring the first item)</label>` : ''}
     ${q.type === 'scale' ? `<div class="row"><input type="text" id="q-${esc(q.id)}-lo" data-f="low" placeholder="Label for 1 (optional)" aria-label="Label for 1" value="${esc(q.low || '')}"><input type="text" id="q-${esc(q.id)}-hi" data-f="high" placeholder="Label for 5" aria-label="Label for 5" value="${esc(q.high || '')}"></div>` : ''}
@@ -296,7 +298,7 @@ function lookSection(d) {
           <div class="q"><span class="l">${esc(d.slotQuestion || 'Pick a slot')} <span class="req">*</span></span>
             <label class="opt"><input type="radio" name="pvr" checked> Mon, Jan 11 · 10:00 AM</label><label class="opt"><input type="radio" name="pvr"> Wed, Jan 13 · 10:00 AM <small>· 2 of 3 spots left</small></label></div>
           <div class="q"><span class="l">Name</span><input type="text" value="Ann Lee"></div>
-          <div class="bar"><button class="pri" type="button">Sign up</button><button type="button">Cancel</button></div>
+          <div class="bar"><button class="pri" type="button" id="pv-b">${esc((d.submitLabel || '').trim() || (d.slotsOn ? 'Sign up' : 'Submit'))}</button><button type="button">Cancel</button></div>
           <div class="pvcal"><div class="chip full"><small>Mon</small><span>Ann Lee</span></div><div class="chip part"><small>Wed</small><span>2 of 3 open</span></div><div class="chip open"><small>Fri</small><span>Open</span></div></div>
         </div>
       </div>
@@ -356,7 +358,7 @@ async function saveForm() {
   if (problems.length) { $('#savenote').textContent = problems[0]; $('#savenote').style.color = 'var(--err)'; return; }
   const slotsOn = d.slotsOn;
   const data = {
-    theme: cleanTheme(d.theme), picker: d.picker === 'calendar' ? 'calendar' : 'list', title: d.title.trim(), description: d.description || '', thanks: d.thanks || '', open: !!d.open, showNames: !!d.showNames,
+    theme: cleanTheme(d.theme), picker: d.picker === 'calendar' ? 'calendar' : 'list', title: d.title.trim(), description: d.description || '', thanks: d.thanks || '', submitLabel: (d.submitLabel || '').trim().slice(0, 40), open: !!d.open, showNames: !!d.showNames,
     slotQuestion: slotsOn ? ((d.slotQuestion || '').trim() || 'Pick a slot') : '', slotRequired: d.slotRequired !== false, slots: slotsOn ? slots : {},
     questions: d.questions.map(q => {
       const o = { id: q.id, type: q.type, label: (q.label || '').trim(), required: !!q.required };
@@ -551,6 +553,7 @@ const onEdit = e => {
   }
   if (el.dataset.s) {
     draft[el.dataset.s] = el.type === 'checkbox' ? el.checked : el.value;
+    if (el.dataset.s === 'submitLabel' && $('#pv-b')) $('#pv-b').textContent = el.value.trim() || (draft.slotsOn ? 'Sign up' : 'Submit');
     if (el.dataset.s === 'title' && $('#pv-t')) $('#pv-t').textContent = el.value || 'Untitled form';
     if (el.dataset.s === 'description' && $('#pv-d')) $('#pv-d').textContent = el.value || 'A short description appears here.';
     markDirty(); if (el.dataset.s === 'showNames' || el.dataset.s === 'picker') drawEdit(); return;

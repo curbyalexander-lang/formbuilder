@@ -1,5 +1,5 @@
 // Respondent page: index.html?f=<formId>  (private edit link: &e=<token>)
-import { db, fs, configured, $, esc, rand, sha, opts, gridRows, cleanAnswer, parseDate, fmtDay, slotText, timeText, fmtTime, sortedSlots, answerText, siteName, applyTheme } from './lib.js';
+import { db, fs, configured, $, esc, rand, sha, opts, gridRows, cleanAnswer, parseDate, fmtDay, slotText, timeText, fmtTime, sortedSlots, answerText, siteName, applyTheme } from './lib.js?v=20261219c';
 
 const params = new URLSearchParams(location.search);
 const FID = params.get('f') || '';
@@ -28,6 +28,9 @@ function slotPast(s) {
 const seatRef = id => fs.doc(db, 'forms', FID, 'seats', id);
 const respRef = t => fs.doc(db, 'forms', FID, 'responses', t);
 const hasSlots = () => !!form && Object.keys(form.slots || {}).length > 0;
+// Forms with slots talk about a "sign-up"; surveys and polls talk about a "response".
+const noun = () => hasSlots() ? 'sign-up' : 'response';
+const submitText = () => (form?.submitLabel || '').trim() || (hasSlots() ? 'Sign up' : 'Submit');
 const mySeat = () => (mine ? Object.keys(mine.seats || {})[0] : null) || null;
 const mySlot = () => mySeat()?.split('_')[0] || null;
 const takenIn = id => seats[id] || [];
@@ -183,12 +186,12 @@ function field(q) {
 function signedUpPanel() {
   const seat = mySeat(), slot = seat && form.slots?.[mySlot()];
   return `<div class="panel">
-    <h2>${justSaved ? 'You’re signed up' : 'Your sign-up'}</h2>
+    <h2>${justSaved ? (hasSlots() ? 'You’re signed up' : 'Thanks! Your response was saved') : `Your ${noun()}`}</h2>
     ${justSaved ? `<p>${esc(form.thanks || 'Thanks — your response has been recorded.')}</p>` : ''}
     ${slot ? `<p><b>${esc(form.slotQuestion || 'Slot')}:</b> ${esc(slotText(slot))}</p>` : ''}
-    <p class="note" style="margin-top:10px">Your private link to change or cancel this sign-up. This browser remembers it; save it if you might use another device.</p>
+    <p class="note" style="margin-top:10px">Your private link to change or cancel this ${noun()}. This browser remembers it; save it if you might use another device.</p>
     <div class="copy"><input type="text" id="elink" readonly value="${esc(editLink())}" aria-label="Your private edit link"><button id="copyLink">Copy</button></div>
-    ${form.open ? `<div class="bar"><button id="edit">Change my sign-up</button><button id="cancel">${armedCancel ? 'Yes, cancel it' : 'Cancel my sign-up'}</button></div>` : '<p class="note">This form is closed, so sign-ups can no longer be changed.</p>'}
+    ${form.open ? `<div class="bar"><button id="edit">Change my ${noun()}</button><button id="cancel">${armedCancel ? 'Yes, cancel it' : `${hasSlots() ? 'Cancel' : 'Delete'} my ${noun()}`}</button></div>` : `<p class="note">This form is closed, so ${noun()}s can no longer be changed.</p>`}
   </div>`;
 }
 
@@ -204,13 +207,13 @@ function draw(force) {
   if (!form) { el.innerHTML = '<div class="panel"><h2>Form not found</h2><p>Check that you used the full link.</p></div>'; return; }
   const top = notice ? `<p class="note" role="status" style="margin:0 0 12px">${esc(notice)}</p>` : '';
   if (mine && !editing) { el.innerHTML = top + signedUpPanel(); return; }
-  if (!form.open) { el.innerHTML = top + '<div class="panel"><h2>This form is closed</h2><p>It isn’t taking sign-ups right now.</p></div>'; return; }
+  if (!form.open) { el.innerHTML = top + '<div class="panel"><h2>This form is closed</h2><p>It isn’t taking ' + noun() + 's right now.</p></div>'; return; }
   const qs = form.questions || [];
   el.innerHTML = top + `<form id="f" novalidate>
     ${hasSlots() ? `<div class="q"><span class="l" id="slot-l">${esc(form.slotQuestion || 'Pick a slot')} ${form.slotRequired !== false ? '<span class="req" aria-label="required">*</span>' : ''}</span>
       <div id="slotbox" role="radiogroup" aria-labelledby="slot-l">${slotPicker()}</div>${errs.slot ? `<p class="err">${esc(errs.slot)}</p>` : ''}</div>` : ''}
     ${qs.map(q => `<div class="q" data-qid="${esc(q.id)}"><label class="l" ${['choice', 'checks', 'scale', 'grid', 'rank'].includes(q.type) ? '' : `for="a-${esc(q.id)}"`}>${esc(q.label || 'Untitled question')} ${q.required ? '<span class="req" aria-label="required">*</span>' : ''}</label>${q.help ? `<p class="help">${esc(q.help)}</p>` : ''}${field(q)}${q.public && form.showNames ? '<p class="note" style="margin-top:6px">Shown on the public calendar.</p>' : ''}${errs[q.id] ? `<p class="err">${esc(errs[q.id])}</p>` : ''}</div>`).join('')}
-    <div class="bar"><button class="pri" type="submit" ${busy ? 'disabled' : ''}>${busy ? 'Saving…' : mine ? 'Save changes' : 'Sign up'}</button>${mine ? '<button type="button" id="back">Keep my current sign-up</button>' : ''}</div>
+    <div class="bar"><button class="pri" type="submit" ${busy ? 'disabled' : ''}>${busy ? 'Saving…' : mine ? 'Save changes' : esc(submitText())}</button>${mine ? `<button type="button" id="back">Keep my current ${noun()}</button>` : ''}</div>
     ${errs._ ? `<p class="err">${esc(errs._)}</p>` : ''}
   </form>`;
 }
@@ -358,7 +361,7 @@ async function cancelSignup() {
     b.delete(respRef(token));
     await b.commit();
     mine = null; token = null; store.del(); justSaved = false; armedCancel = false;
-    notice = 'Your sign-up was cancelled.';
+    notice = hasSlots() ? 'Your sign-up was cancelled.' : 'Your response was deleted.';
     if (params.has('e')) history.replaceState(null, '', `${location.pathname}?f=${encodeURIComponent(FID)}`);
   } catch { notice = 'Couldn’t cancel. Please try again.'; }
   busy = false; draw(true); drawCal();
@@ -432,7 +435,7 @@ if (configured && /^[A-Za-z0-9_-]{1,64}$/.test(FID)) {
   if (token) {
     fs.getDoc(respRef(token)).then(s => {
       if (s.exists()) mine = s.data();
-      else { token = null; store.del(); if (params.has('e')) notice = 'That edit link doesn’t match a sign-up. It may have been cancelled.'; }
+      else { token = null; store.del(); if (params.has('e')) notice = `That edit link doesn’t match a ${noun()}.` + ' It may have been cancelled.'; }
       mineReady = true; drawAll();
     }, () => { mineReady = true; drawAll(); });
   }
