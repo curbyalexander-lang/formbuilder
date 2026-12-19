@@ -65,6 +65,17 @@ Each form has a **Look** section in the editor, with a live preview:
 
 Each template starts with its own look, and **Duplicate** copies the look along with the questions. To change the admin page's own color, edit `--accent` at the top of `style.css`.
 
+## Question types
+
+Short answer, paragraph, email, multiple choice, checkboxes, dropdown, scale 1–5, date, plus:
+
+- **Grid (matrix):** a table of rows (the things being rated, like "Content", "Pace") and columns (the choices, like "Poor" to "Excellent"). People pick one column in each row. If the question is required, every row needs an answer. On a phone, each row becomes its own small card.
+- **Ranking:** people put a list of items in order, by dragging or with the ↑ ↓ arrows (the arrows work on phones and with a keyboard). "Keep this order" accepts the order as shown. Tick **Shuffle the starting order** so the first item isn't favored.
+
+On the Responses page, grid and ranking questions get a summary above the table: counts per row and column for a grid, and the overall order with each item's average rank for a ranking. In the CSV, each grid row and each ranked item gets its own column (a ranking column holds that item's position, 1 = top), so they're easy to sort or average in Excel or Google Sheets.
+
+The Survey template includes one of each as an example.
+
 ## Day-to-day use
 
 - **Close or reopen a form** from the Forms list. A closed form stops new sign-ups and changes.

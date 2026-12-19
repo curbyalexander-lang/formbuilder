@@ -1,5 +1,5 @@
 // Admin page: sign in with Google, build forms, read responses.
-import { app, db, fs, configured, $, esc, rand, TYPES, LISTY, opts, parseDate, ymd, fmtDay, slotText, sortedSlots, fmtStamp, answerText, siteName, PRESETS, FONTS, HEADERS, BGS, CORNERS, DEFAULT_THEME, cleanTheme, applyTheme } from './lib.js';
+import { app, db, fs, configured, $, esc, rand, TYPES, LISTY, opts, gridRows, cleanAnswer, parseDate, ymd, fmtDay, slotText, sortedSlots, fmtStamp, answerText, siteName, PRESETS, FONTS, HEADERS, BGS, CORNERS, DEFAULT_THEME, cleanTheme, applyTheme } from './lib.js';
 import { getAuth, GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
 
 const auth = configured ? getAuth(app) : null;
@@ -20,7 +20,7 @@ const TEMPLATES = {
   present: { name: 'Presentation sign-up', blurb: 'Dates with one or more presenters each. Names and topics shown.', make: () => ({ theme: { accent: '#4d1979', header: 'gradient', font: 'modern' }, title: 'Presentation sign-up', description: 'Choose the day you’ll present.', slotQuestion: 'Pick your presentation date', showNames: true, questions: [Q('short', 'Name', { required: true, public: true }), Q('short', 'Topic', { public: true })] }) },
   event: { name: 'Event RSVP', blurb: 'Sessions with a capacity, like a workshop with 30 seats.', make: () => ({ theme: { accent: '#9b1c31', header: 'gradient', font: 'bold' }, title: 'Event RSVP', description: '', slotQuestion: 'Which session will you attend?', showNames: false, slots: [{ id: sid(), date: '', time: '', end: '', label: 'Session', cap: 30 }], questions: [Q('short', 'Name', { required: true }), Q('email', 'Email', { required: true })] }) },
   days: { name: 'Day sign-up / meal train', blurb: 'One person per day; the calendar shows who’s bringing what.', make: () => ({ theme: { accent: '#c2410c', header: 'light', font: 'friendly', bg: 'tint' }, title: 'Meal sign-up', description: '', slotQuestion: 'Which day can you help?', showNames: true, questions: [Q('short', 'Name', { required: true, public: true }), Q('short', 'What are you planning to bring?', { required: true, public: true }), Q('long', 'Anything else we should know?')] }) },
-  survey: { name: 'Survey', blurb: 'Questions only, no slots.', make: () => ({ title: 'Survey', description: '', slotQuestion: '', showNames: false, questions: [Q('short', 'Name'), Q('scale', 'How useful was this?', { low: 'Not useful', high: 'Very useful' }), Q('long', 'Comments')] }) },
+  survey: { name: 'Survey', blurb: 'Questions only, no slots.', make: () => ({ title: 'Survey', description: '', slotQuestion: '', showNames: false, questions: [Q('short', 'Name'), Q('scale', 'How useful was this?', { low: 'Not useful', high: 'Very useful' }), Q('grid', 'How satisfied were you with each part?', { rows: ['Content', 'Pace', 'Materials'], options: ['Not satisfied', 'Somewhat', 'Satisfied', 'Very satisfied'] }), Q('rank', 'Rank these topics for next time', { options: ['Topic A', 'Topic B', 'Topic C'] }), Q('long', 'Comments')] }) },
   blank: { name: 'Blank form', blurb: 'Start from nothing.', make: () => ({ title: 'Untitled form', description: '', slotQuestion: '', showNames: false, questions: [Q('short', '')] }) },
 };
 const fresh = t => { const d = { id: null, open: true, slotRequired: true, thanks: 'Thanks — you’re signed up.', slots: [], ...t }; d.theme = cleanTheme(t.theme); d.slotsOn = !!d.slotQuestion || d.slots.length > 0; return d; };
@@ -260,7 +260,9 @@ ${lookSection(d)}
     <div class="row" style="grid-template-columns:minmax(0,1fr) minmax(0,190px)">
       <input type="text" id="q-${esc(q.id)}-l" data-f="label" placeholder="Question ${i + 1}" aria-label="Question text" value="${esc(q.label)}">
       <select id="q-${esc(q.id)}-t" data-f="type" aria-label="Question type">${Object.entries(TYPES).map(([k, v]) => `<option value="${k}" ${q.type === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
-    ${LISTY.includes(q.type) ? `<label class="fld"><span>Options, one per line</span><textarea id="q-${esc(q.id)}-o" data-f="options">${esc((q.options || []).join('\n'))}</textarea></label>` : ''}
+    ${q.type === 'grid' ? `<div class="row"><label class="fld"><span>Rows (the things being rated), one per line</span><textarea id="q-${esc(q.id)}-rw" data-f="rows">${esc((q.rows || []).join('\n'))}</textarea></label><label class="fld"><span>Columns (the choices), one per line</span><textarea id="q-${esc(q.id)}-o" data-f="options">${esc((q.options || []).join('\n'))}</textarea></label></div><p class="note" style="margin:0">People pick one column for each row. Required means every row needs an answer.</p>`
+      : LISTY.includes(q.type) ? `<label class="fld"><span>${q.type === 'rank' ? 'Items to rank, one per line' : 'Options, one per line'}</span><textarea id="q-${esc(q.id)}-o" data-f="options">${esc((q.options || []).join('\n'))}</textarea></label>` : ''}
+    ${q.type === 'rank' ? `<label class="chk"><input type="checkbox" id="q-${esc(q.id)}-sh" data-f="shuffle" ${q.shuffle ? 'checked' : ''}> Shuffle the starting order for each person (avoids favoring the first item)</label>` : ''}
     ${q.type === 'scale' ? `<div class="row"><input type="text" id="q-${esc(q.id)}-lo" data-f="low" placeholder="Label for 1 (optional)" aria-label="Label for 1" value="${esc(q.low || '')}"><input type="text" id="q-${esc(q.id)}-hi" data-f="high" placeholder="Label for 5" aria-label="Label for 5" value="${esc(q.high || '')}"></div>` : ''}
     <input type="text" id="q-${esc(q.id)}-h" data-f="help" placeholder="Help text (optional)" aria-label="Help text" value="${esc(q.help || '')}">
     <div class="acts"><label class="chk"><input type="checkbox" id="q-${esc(q.id)}-r" data-f="required" ${q.required ? 'checked' : ''}> Required</label>
@@ -345,6 +347,11 @@ async function saveForm() {
   });
   for (const k in takenBySlot) if (takenBySlot[k] && !slots[k]) problems.push('A slot with sign-ups was removed. Remove those sign-ups in Responses first.');
   if (!d.title.trim()) problems.push('Give the form a title.');
+  d.questions.forEach((q, i) => {
+    const name = `Question ${i + 1}${q.label?.trim() ? ` (“${q.label.trim()}”)` : ''}`;
+    if (q.type === 'grid' && (!gridRows(q).length || opts(q).length < 2)) problems.push(`${name} needs at least one row and two columns.`);
+    if (q.type === 'rank' && opts(q).length < 2) problems.push(`${name} needs at least two items to rank.`);
+  });
   if (d.theme.header === 'image' && d.theme.image && !cleanTheme(d.theme).image) problems.push('The photo link must be a full web address starting with https://');
   if (problems.length) { $('#savenote').textContent = problems[0]; $('#savenote').style.color = 'var(--err)'; return; }
   const slotsOn = d.slotsOn;
@@ -355,6 +362,8 @@ async function saveForm() {
       const o = { id: q.id, type: q.type, label: (q.label || '').trim(), required: !!q.required };
       if (q.help?.trim()) o.help = q.help.trim();
       if (LISTY.includes(q.type)) o.options = opts(q);
+      if (q.type === 'grid') o.rows = gridRows(q);
+      if (q.type === 'rank' && q.shuffle) o.shuffle = true;
       if (q.type === 'scale') { if (q.low) o.low = q.low; if (q.high) o.high = q.high; }
       if (q.public && d.showNames) o.public = true;
       return o;
@@ -381,15 +390,21 @@ function openResponses(id) {
   unsubs.push(fs.onSnapshot(fs.collection(db, 'forms', id, 'responses'), s => { resp.rows = s.docs.map(d => ({ token: d.id, ...d.data() })); drawResponses(); }, () => { $('#app').innerHTML = '<p class="err">Couldn’t load responses.</p>'; }));
   unsubs.push(fs.onSnapshot(fs.collection(db, 'forms', id, 'seats'), s => { resp.seats = s.docs.map(d => ({ id: d.id, ...d.data() })); drawResponses(); }));
 }
-function table() {
+// On screen a grid or ranking answer is one cell; in the CSV each row (grid) or item (ranking) gets its own column.
+const cols = (q, wide) => !wide ? [{ head: q.label || 'Untitled', val: a => answerText(a?.[q.id], q) }]
+  : q.type === 'grid' ? gridRows(q).map(r => ({ head: `${q.label || 'Untitled'} [${r}]`, val: a => a?.[q.id]?.[r] ?? '' }))
+  : q.type === 'rank' ? opts(q).map(o => ({ head: `${q.label || 'Untitled'} [${o}]`, val: a => { const v = cleanAnswer(q, a?.[q.id]); return v ? v.indexOf(o) + 1 : ''; } }))
+  : [{ head: q.label || 'Untitled', val: a => answerText(a?.[q.id], q) }];
+function table(wide = false) {
   const f = resp.form, qs = f?.questions || [], slots = f?.slots || {}, hasSlots = Object.keys(slots).length > 0;
   const order = sortedSlots(f).map(s => s.id);
   const rows = resp.rows.map(r => {
     const seat = Object.keys(r.seats || {})[0], slotId = seat?.split('_')[0];
     return { r, slotId, seat, sortKey: slotId ? order.indexOf(slotId) : 1e9 };
   }).sort((a, b) => a.sortKey - b.sortKey || (a.r.at?.seconds || 0) - (b.r.at?.seconds || 0));
-  const head = [...(hasSlots ? [f.slotQuestion || 'Slot'] : []), 'Signed up', ...qs.map(q => q.label || 'Untitled')];
-  const data = rows.map(({ r, slotId }) => [...(hasSlots ? [slotId && slots[slotId] ? slotText(slots[slotId]) : '(no slot)'] : []), fmtStamp(r.at), ...qs.map(q => answerText(r.answers?.[q.id]))]);
+  const qc = qs.flatMap(q => cols(q, wide));
+  const head = [...(hasSlots ? [f.slotQuestion || 'Slot'] : []), 'Signed up', ...qc.map(c => c.head)];
+  const data = rows.map(({ r, slotId }) => [...(hasSlots ? [slotId && slots[slotId] ? slotText(slots[slotId]) : '(no slot)'] : []), fmtStamp(r.at), ...qc.map(c => c.val(r.answers))]);
   return { head, data, rows };
 }
 function drawResponses() {
@@ -406,7 +421,29 @@ function drawResponses() {
   ${orphans.length ? `<p class="note">${orphans.length} spot${orphans.length === 1 ? ' is' : 's are'} held without a response (an interrupted sign-up or spam). <button class="link" data-act="orphans">Free ${orphans.length === 1 ? 'it' : 'them'}</button></p>` : ''}
   <div class="bar">${rows.length ? '<button class="pri" data-act="csv">Download CSV</button>' : ''}</div>
   ${cancelledSince(rows)}
+  ${summaries(f, resp.rows)}
   ${rows.length ? `<div class="scroll"><table><thead><tr>${head.map(h => `<th>${esc(h)}</th>`).join('')}<th></th></tr></thead><tbody>${data.map((row, i) => `<tr class="${rowTag(rows[i].r)}">${row.map((c, j) => `<td>${j === 0 && rowTag(rows[i].r) ? `<span class="pill alert">${rowTag(rows[i].r) === 'is-new' ? 'New' : 'Changed'}</span> ` : ''}${esc(c)}</td>`).join('')}<td class="act"><button data-elink="${esc(rows[i].r.token)}" title="Copy this person’s private edit link to send them">Copy edit link</button> <button data-delresp="${esc(rows[i].r.token)}">Remove</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="panel" style="margin-top:16px"><p style="margin:0">No responses yet. Share the link above.</p></div>'}`;
+}
+// Results for grid and ranking questions, which are hard to read row by row.
+function summaries(f, list) {
+  const out = [];
+  for (const q of f.questions || []) {
+    if (q.type === 'grid') {
+      const cs = opts(q), rs = gridRows(q);
+      const n = (r, c) => list.filter(x => x.answers?.[q.id]?.[r] === c).length;
+      out.push(`<div class="card"><h3>${esc(q.label || 'Untitled')}</h3><div class="scroll"><table><thead><tr><th></th>${cs.map(c => `<th class="n">${esc(c)}</th>`).join('')}</tr></thead><tbody>${rs.map(r => {
+        const counts = cs.map(c => n(r, c)), tot = counts.reduce((a, b) => a + b, 0) || 1, top = Math.max(...counts);
+        return `<tr><th>${esc(r)}</th>${counts.map(k => `<td class="heat" style="background:color-mix(in srgb, var(--accent) ${Math.round(40 * k / tot)}%, transparent)${k === top && k ? ';font-weight:700' : ''}">${k || '–'}${k === top && k ? ' ★' : ''}</td>`).join('')}</tr>`;
+      }).join('')}</tbody></table></div><p class="note" style="margin:6px 0 0">Number of people choosing each column; darker = more. ★ marks the most common answer in each row.</p></div>`);
+    }
+    if (q.type === 'rank') {
+      const items = opts(q), ranked = list.map(x => cleanAnswer(q, x.answers?.[q.id])).filter(Boolean);
+      if (!ranked.length) { out.push(`<div class="card"><h3>${esc(q.label || 'Untitled')}</h3><p class="note" style="margin:0">No rankings yet.</p></div>`); continue; }
+      const stats = items.map(o => { const p = ranked.map(a => a.indexOf(o) + 1); return { o, avg: p.reduce((a, b) => a + b, 0) / p.length, first: p.filter(x => x === 1).length }; }).sort((a, b) => a.avg - b.avg || b.first - a.first);
+      out.push(`<div class="card"><h3>${esc(q.label || 'Untitled')}</h3><table><thead><tr><th class="n">Overall</th><th>Item</th><th class="n">Average rank</th><th class="n">Ranked #1</th></tr></thead><tbody>${stats.map((x, i) => `<tr><td class="n"><b>${i + 1}</b></td><td>${esc(x.o)}<span class="meter" style="width:${Math.round(100 * (items.length - x.avg + 1) / items.length)}%" aria-hidden="true"></span></td><td class="n">${x.avg.toFixed(1)}</td><td class="n">${x.first}</td></tr>`).join('')}</tbody></table><p class="note" style="margin:6px 0 0">From ${ranked.length} ranking${ranked.length === 1 ? '' : 's'}. Lower average = ranked higher.</p></div>`);
+    }
+  }
+  return out.length ? `<div class="sum">${out.join('')}</div>` : '';
 }
 const rowTag = r => !viewing || viewing.id !== resp.id ? '' : ms(r.at) > viewing.prevSeen ? 'is-new' : ms(r.updatedAt) > viewing.prevSeen ? 'is-changed' : '';
 function cancelledSince(rows) {
@@ -416,7 +453,7 @@ function cancelledSince(rows) {
   return gone.length ? `<p class="note">Cancelled since your last visit: ${gone.map(esc).join('; ')}</p>` : '';
 }
 function csv() {
-  const { head, data } = table(), c = v => `"${String(v).replace(/"/g, '""')}"`;
+  const { head, data } = table(true), c = v => `"${String(v).replace(/"/g, '""')}"`;
   return [head, ...data].map(r => r.map(c).join(',')).join('\r\n');
 }
 
@@ -521,11 +558,14 @@ const onEdit = e => {
   if (el.dataset.sf) { const s = draft.slots[+el.closest('[data-si]').dataset.si]; s[el.dataset.sf] = el.dataset.sf === 'cap' ? el.value : el.value; markDirty(); return; }
   const box = el.closest('[data-i]'); if (!box || !el.dataset.f) return;
   const q = draft.questions[+box.dataset.i], f = el.dataset.f;
-  if (f === 'options') q.options = el.value.split('\n');
-  else if (f === 'required' || f === 'public') q[f] = el.checked;
+  if (f === 'options' || f === 'rows') q[f] = el.value.split('\n');
+  else if (f === 'required' || f === 'public' || f === 'shuffle') q[f] = el.checked;
   else q[f] = el.value;
   markDirty();
-  if (f === 'type' && e.type === 'change') { if (LISTY.includes(q.type) && !opts(q).length) q.options = ['Option 1', 'Option 2']; drawEdit(); }
+  if (f === 'type' && e.type === 'change') { if (q.type === 'grid') { if (opts(q).length < 2) q.options = ['Poor', 'Fair', 'Good', 'Excellent']; if (!gridRows(q).length) q.rows = ['Row 1', 'Row 2']; }
+    else if (q.type === 'rank' && opts(q).length < 2) q.options = ['Item 1', 'Item 2', 'Item 3'];
+    else if (LISTY.includes(q.type) && !opts(q).length) q.options = ['Option 1', 'Option 2'];
+    drawEdit(); }
 };
 document.addEventListener('input', onEdit);
 document.addEventListener('change', e => { if (['checkbox', 'radio', 'select-one'].includes(e.target.type)) onEdit(e); });

@@ -1,5 +1,5 @@
 // Respondent page: index.html?f=<formId>  (private edit link: &e=<token>)
-import { db, fs, configured, $, esc, rand, sha, opts, parseDate, fmtDay, slotText, timeText, fmtTime, sortedSlots, answerText, siteName, applyTheme } from './lib.js';
+import { db, fs, configured, $, esc, rand, sha, opts, gridRows, cleanAnswer, parseDate, fmtDay, slotText, timeText, fmtTime, sortedSlots, answerText, siteName, applyTheme } from './lib.js';
 
 const params = new URLSearchParams(location.search);
 const FID = params.get('f') || '';
@@ -118,8 +118,59 @@ function setMonth(k, focusSel) {
   if (focusSel) box.querySelector(focusSel)?.focus();
 }
 
+// Ranking: the starting order (shuffled per visit if the form asks) until the person moves something.
+const startOrder = {};
+function rankOrder(q) {
+  const all = opts(q), v = answers[q.id];
+  if (Array.isArray(v)) return cleanAnswer(q, v) || all;
+  if (!startOrder[q.id]) {
+    const a = [...all];
+    if (q.shuffle) for (let i = a.length - 1; i > 0; i--) { const j = crypto.getRandomValues(new Uint32Array(1))[0] % (i + 1); [a[i], a[j]] = [a[j], a[i]]; }
+    startOrder[q.id] = a;
+  }
+  return startOrder[q.id].filter(o => all.includes(o));
+}
+function rankField(q) {
+  const n = esc(q.id), order = rankOrder(q), set = Array.isArray(answers[q.id]), last = order.length - 1;
+  return `<div class="rk" id="a-${n}" data-rank="${n}">
+    <p class="note" style="margin:0 0 8px">${set ? 'Your ranking, 1 = top choice.' : 'Drag the items, or use the arrows, to put them in order. 1 = top choice.'}</p>
+    <ol class="rkl">${order.map((o, i) => `<li class="rki" draggable="true" data-ri="${i}"><span class="rkn" aria-hidden="true">${i + 1}</span><span class="rkt">${esc(o)}</span>
+      <button type="button" class="rkb" data-rq="${n}" data-ri="${i}" data-dir="-1" ${i === 0 ? 'disabled' : ''} aria-label="Move ${esc(o)} up">↑</button><button type="button" class="rkb" data-rq="${n}" data-ri="${i}" data-dir="1" ${i === last ? 'disabled' : ''} aria-label="Move ${esc(o)} down">↓</button></li>`).join('')}</ol>
+    ${set ? '' : `<button type="button" class="link" data-rkeep="${n}">Keep this order</button>`}
+    <p class="sr" aria-live="polite" id="rk-live-${n}"></p>
+  </div>`;
+}
+function gridField(q) {
+  const n = esc(q.id), cols = opts(q), v = answers[q.id] || {};
+  return `<div class="mx" id="a-${n}"><table><thead><tr><td></td>${cols.map(c => `<th scope="col">${esc(c)}</th>`).join('')}</tr></thead><tbody>
+    ${gridRows(q).map((r, ri) => `<tr><th scope="row">${esc(r)}</th>${cols.map((c, ci) => `<td data-col="${esc(c)}"><label><input type="radio" id="a-${n}-${ri}-${ci}" name="${n}::${ri}" data-q="${n}" data-row="${esc(r)}" value="${esc(c)}" ${v[r] === c ? 'checked' : ''} aria-label="${esc(r)}: ${esc(c)}"><span class="mxc">${esc(c)}</span></label></td>`).join('')}</tr>`).join('')}
+  </tbody></table></div>`;
+}
+function moveRank(id, from, to) {
+  const q = (form?.questions || []).find(x => x.id === id); if (!q) return;
+  const a = [...rankOrder(q)];
+  if (to < 0 || to >= a.length || from === to) { answers[id] = a; return patchRank(q); }
+  const [it] = a.splice(from, 1); a.splice(to, 0, it);
+  answers[id] = a;
+  patchRank(q, to, `${it} moved to number ${to + 1}.`);
+}
+function patchRank(q, focusIdx, say) {
+  const box = document.querySelector(`[data-rank="${CSS.escape(q.id)}"]`); if (!box) return;
+  box.outerHTML = rankField(q);
+  if (errs[q.id]) { delete errs[q.id]; document.querySelector(`.q[data-qid="${CSS.escape(q.id)}"] .err`)?.remove(); }
+  const nb = document.querySelector(`[data-rank="${CSS.escape(q.id)}"]`);
+  if (say) nb.querySelector('.sr').textContent = say;
+  if (focusIdx != null) {
+    const li = nb.querySelectorAll('.rki')[focusIdx], dir = lastDir || '-1';
+    (li?.querySelector(`[data-dir="${dir}"]:not([disabled])`) || li?.querySelector('.rkb:not([disabled])'))?.focus();
+  }
+}
+let lastDir = null, dragFrom = null;
+
 function field(q) {
   const v = answers[q.id], n = esc(q.id);
+  if (q.type === 'grid') return gridField(q);
+  if (q.type === 'rank') return rankField(q);
   if (q.type === 'long') return `<textarea id="a-${n}" data-q="${n}">${esc(v || '')}</textarea>`;
   if (q.type === 'choice') return opts(q).map((o, i) => `<label class="opt"><input type="radio" id="a-${n}-${i}" name="${n}" data-q="${n}" value="${esc(o)}" ${v === o ? 'checked' : ''}>${esc(o)}</label>`).join('');
   if (q.type === 'checks') return opts(q).map((o, i) => `<label class="opt"><input type="checkbox" id="a-${n}-${i}" data-q="${n}" value="${esc(o)}" ${(v || []).includes(o) ? 'checked' : ''}>${esc(o)}</label>`).join('');
@@ -158,7 +209,7 @@ function draw(force) {
   el.innerHTML = top + `<form id="f" novalidate>
     ${hasSlots() ? `<div class="q"><span class="l" id="slot-l">${esc(form.slotQuestion || 'Pick a slot')} ${form.slotRequired !== false ? '<span class="req" aria-label="required">*</span>' : ''}</span>
       <div id="slotbox" role="radiogroup" aria-labelledby="slot-l">${slotPicker()}</div>${errs.slot ? `<p class="err">${esc(errs.slot)}</p>` : ''}</div>` : ''}
-    ${qs.map(q => `<div class="q" data-qid="${esc(q.id)}"><label class="l" ${['choice', 'checks', 'scale'].includes(q.type) ? '' : `for="a-${esc(q.id)}"`}>${esc(q.label || 'Untitled question')} ${q.required ? '<span class="req" aria-label="required">*</span>' : ''}</label>${q.help ? `<p class="help">${esc(q.help)}</p>` : ''}${field(q)}${q.public && form.showNames ? '<p class="note" style="margin-top:6px">Shown on the public calendar.</p>' : ''}${errs[q.id] ? `<p class="err">${esc(errs[q.id])}</p>` : ''}</div>`).join('')}
+    ${qs.map(q => `<div class="q" data-qid="${esc(q.id)}"><label class="l" ${['choice', 'checks', 'scale', 'grid', 'rank'].includes(q.type) ? '' : `for="a-${esc(q.id)}"`}>${esc(q.label || 'Untitled question')} ${q.required ? '<span class="req" aria-label="required">*</span>' : ''}</label>${q.help ? `<p class="help">${esc(q.help)}</p>` : ''}${field(q)}${q.public && form.showNames ? '<p class="note" style="margin-top:6px">Shown on the public calendar.</p>' : ''}${errs[q.id] ? `<p class="err">${esc(errs[q.id])}</p>` : ''}</div>`).join('')}
     <div class="bar"><button class="pri" type="submit" ${busy ? 'disabled' : ''}>${busy ? 'Saving…' : mine ? 'Save changes' : 'Sign up'}</button>${mine ? '<button type="button" id="back">Keep my current sign-up</button>' : ''}</div>
     ${errs._ ? `<p class="err">${esc(errs._)}</p>` : ''}
   </form>`;
@@ -229,7 +280,9 @@ function validate() {
   if (hasSlots() && form.slotRequired !== false && !pick) errs.slot = 'Please pick a slot.';
   for (const q of form.questions || []) {
     const v = answers[q.id], empty = v == null || v === '' || (Array.isArray(v) && !v.length);
-    if (q.required && empty) errs[q.id] = 'This question is required.';
+    if (q.type === 'grid' && q.required && gridRows(q).some(r => !(v || {})[r])) errs[q.id] = 'Please answer every row.';
+    else if (q.type === 'rank' && q.required && empty) errs[q.id] = 'Please put these in order, or choose “Keep this order.”';
+    else if (q.required && empty) errs[q.id] = 'This question is required.';
     else if (q.type === 'email' && !empty && !/^\S+@\S+\.\S+$/.test(v)) errs[q.id] = 'Enter a valid email address.';
   }
   return !Object.keys(errs).length;
@@ -250,9 +303,9 @@ async function save() {
   if (!validate()) { draw(true); document.querySelector('.err')?.closest('.q')?.scrollIntoView({ block: 'center' }); return; }
   busy = true; notice = ''; draw(true);
   const clean = {};
-  for (const q of form.questions || []) { const v = answers[q.id]; if (v != null && v !== '' && !(Array.isArray(v) && !v.length)) clean[q.id] = typeof v === 'string' ? v.slice(0, 5000) : v; }
+  for (const q of form.questions || []) { const v = cleanAnswer(q, answers[q.id]); if (v != null && v !== '' && !(Array.isArray(v) && !v.length)) clean[q.id] = typeof v === 'string' ? v.slice(0, 5000) : v; }
   const pub = {};
-  if (form.showNames) for (const q of pubQs().slice(0, 4)) if (clean[q.id] != null) pub[q.id] = answerText(clean[q.id]).slice(0, 120);
+  if (form.showNames) for (const q of pubQs().slice(0, 4)) if (clean[q.id] != null) pub[q.id] = answerText(clean[q.id], q).slice(0, 120);
   const pubPart = Object.keys(pub).length ? { pub } : {};
   const T = token || rand(32);
   const oldSeat = mySeat(), oldSecret = oldSeat ? mine.seats[oldSeat] : null, oldSlot = mySlot();
@@ -318,6 +371,8 @@ document.addEventListener('click', e => {
   if (t.id === 'edit') { viewMonth = null; selDay = null; editing = true; justSaved = false; notice = ''; answers = structuredClone(mine.answers || {}); pick = form.slots?.[mySlot()] ? mySlot() : ''; draw(true); drawCal(); return; }
   if (t.id === 'back') { editing = false; errs = {}; draw(true); drawCal(); return; }
   if (t.id === 'cancel') { if (!armedCancel) { armedCancel = true; draw(true); setTimeout(() => { if (armedCancel) { armedCancel = false; draw(true); } }, 5000); return; } cancelSignup(); return; }
+  if (t.dataset.rq) { lastDir = t.dataset.dir; moveRank(t.dataset.rq, +t.dataset.ri, +t.dataset.ri + +t.dataset.dir); return; }
+  if (t.dataset.rkeep) { moveRank(t.dataset.rkeep, 0, 0); return; }
   if (t.dataset.day) { selDay = t.dataset.day; setMonth(selDay, `[data-day="${selDay}"]`); return; }
   if (t.dataset.mon) {
     const { months, openDays } = calData(), i = months.indexOf(viewMonth) + +t.dataset.mon;
@@ -331,6 +386,11 @@ document.addEventListener('click', e => {
     const r = document.getElementById('slot-' + pick); r?.scrollIntoView({ behavior: 'smooth', block: 'center' }); r?.focus({ preventScroll: true });
   }
 });
+// Drag to reorder ranking items (mouse); the arrow buttons cover keyboards and touch screens.
+document.addEventListener('dragstart', e => { const li = e.target.closest?.('.rki'); if (!li) return; dragFrom = { id: li.closest('[data-rank]').dataset.rank, i: +li.dataset.ri }; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', ''); li.classList.add('dragging'); });
+document.addEventListener('dragover', e => { const li = e.target.closest?.('.rki'); if (!li || !dragFrom || li.closest('[data-rank]').dataset.rank !== dragFrom.id) return; e.preventDefault(); document.querySelectorAll('.rki.over').forEach(x => x.classList.remove('over')); li.classList.add('over'); });
+document.addEventListener('drop', e => { const li = e.target.closest?.('.rki'); if (!li || !dragFrom) return; e.preventDefault(); const d = dragFrom; dragFrom = null; lastDir = null; moveRank(d.id, d.i, +li.dataset.ri); });
+document.addEventListener('dragend', () => { dragFrom = null; document.querySelectorAll('.rki.dragging,.rki.over').forEach(x => x.classList.remove('dragging', 'over')); });
 document.addEventListener('submit', e => { if (e.target.id === 'f') { e.preventDefault(); save(); } });
 document.addEventListener('change', e => {
   const el = e.target;
@@ -341,7 +401,9 @@ document.addEventListener('input', e => readAnswer(e.target));
 function readAnswer(el) {
   const id = el.dataset?.q; if (!id) return;
   const q = (form?.questions || []).find(x => x.id === id); if (!q) return;
-  answers[id] = q.type === 'checks' ? [...document.querySelectorAll('#app input[type=checkbox]')].filter(x => x.dataset.q === id && x.checked).map(x => x.value) : el.value;
+  if (q.type === 'grid') { if (el.dataset.row != null && el.checked) answers[id] = { ...(answers[id] || {}), [el.dataset.row]: el.value }; }
+  else if (q.type === 'rank') return;
+  else answers[id] = q.type === 'checks' ? [...document.querySelectorAll('#app input[type=checkbox]')].filter(x => x.dataset.q === id && x.checked).map(x => x.value) : el.value;
   if (errs[id]) { delete errs[id]; el.closest('.q')?.querySelector('.err')?.remove(); }
 }
 

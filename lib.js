@@ -23,9 +23,28 @@ export async function sha(s) {
 }
 
 // Question types offered in the form builder.
-export const TYPES = { short: 'Short answer', long: 'Paragraph', email: 'Email', choice: 'Multiple choice', checks: 'Checkboxes', dropdown: 'Dropdown', scale: 'Scale 1–5', date: 'Date' };
-export const LISTY = ['choice', 'checks', 'dropdown'];
-export const opts = q => (q.options || []).map(o => String(o).trim()).filter(Boolean);
+export const TYPES = { short: 'Short answer', long: 'Paragraph', email: 'Email', choice: 'Multiple choice', checks: 'Checkboxes', dropdown: 'Dropdown', scale: 'Scale 1–5', grid: 'Grid (matrix)', rank: 'Ranking', date: 'Date' };
+export const LISTY = ['choice', 'checks', 'dropdown', 'grid', 'rank'];
+const uniq = a => [...new Set(a)];
+export const opts = q => uniq((q.options || []).map(o => String(o).trim()).filter(Boolean));
+export const gridRows = q => uniq((q.rows || []).map(o => String(o).trim()).filter(Boolean));
+
+// Grid answers are { row: column }. Ranking answers are the options in the person's order.
+// Both are checked against the question so a stale or tampered answer can't slip through.
+export function cleanAnswer(q, v) {
+  if (q.type === 'grid') {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+    const cols = opts(q), out = {};
+    for (const r of gridRows(q)) if (cols.includes(v[r])) out[r] = v[r];
+    return Object.keys(out).length ? out : null;
+  }
+  if (q.type === 'rank') {
+    if (!Array.isArray(v)) return null;
+    const all = opts(q), seen = uniq(v.filter(o => all.includes(o)));
+    return seen.length ? [...seen, ...all.filter(o => !seen.includes(o))] : null;
+  }
+  return v;
+}
 
 // Dates are stored as "YYYY-MM-DD" and times as "HH:MM" (24-hour); both are shown in the viewer's locale.
 export function parseDate(s) {
@@ -119,4 +138,10 @@ export function applyTheme(el, theme) {
   return t;
 }
 
-export const answerText = v => Array.isArray(v) ? v.join(', ') : v == null ? '' : String(v);
+export function answerText(v, q) {
+  if (v == null) return '';
+  if (q?.type === 'rank' && Array.isArray(v)) return v.map((o, i) => `${i + 1}. ${o}`).join('; ');
+  if (Array.isArray(v)) return v.join(', ');
+  if (typeof v === 'object') return Object.entries(v).map(([r, c]) => `${r}: ${c}`).join('; ');
+  return String(v);
+}
