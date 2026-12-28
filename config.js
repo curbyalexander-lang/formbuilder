@@ -11,3 +11,7 @@ export const firebaseConfig = {
 
 // Shown in the browser tab and at the top of the admin page.
 export const siteName = 'Sign-ups';
+
+// Confirmation emails: paste your Apps Script web app address between the quotes.
+// It starts with https://script.google.com/ and ends with /exec. Setup steps are in README.md.
+export const emailScriptUrl = 'https://script.google.com/macros/s/AKfycbxYZWDlv9uP3JSWTL5DBwQTV4KaO3MI52xdTCT02_taWMAboSlONXtV-xHnFMJrXVtK3g/exec';

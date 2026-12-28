@@ -1,5 +1,5 @@
 // Respondent page: index.html?f=<formId>  (private edit link: &e=<token>)
-import { db, fs, configured, $, esc, rand, sha, opts, gridRows, cleanAnswer, parseDate, fmtDay, slotText, timeText, fmtTime, sortedSlots, answerText, siteName, applyTheme } from './lib.js?v=20261219c';
+import { db, fs, configured, $, esc, rand, sha, opts, gridRows, cleanAnswer, parseDate, fmtDay, slotText, timeText, fmtTime, sortedSlots, answerText, siteName, applyTheme, emailScriptUrl, emailQuestion } from './lib.js?v=20261228a';
 
 const params = new URLSearchParams(location.search);
 const FID = params.get('f') || '';
@@ -13,6 +13,7 @@ const store = {
 let form = null, formReady = false, seats = {}, token = null, mine = null, mineReady = false;
 let editing = false, answers = {}, pick = '', errs = {}, busy = false, notice = '', justSaved = false, armedCancel = false;
 let lastKey = '';
+let mail = null; // confirmation email for the latest save: { to, state: 'sending' | 'sent' | 'failed' }
 let viewMonth = null, selDay = null; // month calendar picker: 'YYYY-MM' and 'YYYY-MM-DD'
 
 const nowMinutes = () => { const t = new Date(); return t.getHours() * 60 + t.getMinutes(); };
@@ -183,12 +184,19 @@ function field(q) {
   return `<input type="${t}" id="a-${n}" data-q="${n}" value="${esc(v || '')}" ${q.type === 'email' ? 'autocomplete="email"' : ''}>`;
 }
 
+function mailText() {
+  if (!mail) return '';
+  if (mail.state === 'sending') return `Emailing a copy to ${mail.to}…`;
+  if (mail.state === 'sent') return `We emailed a copy to ${mail.to}. If you don’t see it, check your spam folder.`;
+  return `Your ${noun()} is saved, but we couldn’t email you a copy. Save your private link below instead.`;
+}
 function signedUpPanel() {
   const seat = mySeat(), slot = seat && form.slots?.[mySlot()];
   return `<div class="panel">
     <h2>${justSaved ? (hasSlots() ? 'You’re signed up' : 'Thanks! Your response was saved') : `Your ${noun()}`}</h2>
     ${justSaved ? `<p>${esc(form.thanks || 'Thanks — your response has been recorded.')}</p>` : ''}
     ${slot ? `<p><b>${esc(form.slotQuestion || 'Slot')}:</b> ${esc(slotText(slot))}</p>` : ''}
+    ${justSaved && mail ? `<p id="mailnote" role="status">${esc(mailText())}</p>` : ''}
     <p class="note" style="margin-top:10px">Your private link to change or cancel this ${noun()}. This browser remembers it; save it if you might use another device.</p>
     <div class="copy"><input type="text" id="elink" readonly value="${esc(editLink())}" aria-label="Your private edit link"><button id="copyLink">Copy</button></div>
     ${form.open ? `<div class="bar"><button id="edit">Change my ${noun()}</button><button id="cancel">${armedCancel ? 'Yes, cancel it' : `${hasSlots() ? 'Cancel' : 'Delete'} my ${noun()}`}</button></div>` : `<p class="note">This form is closed, so ${noun()}s can no longer be changed.</p>`}
@@ -348,9 +356,25 @@ async function save() {
     const snap = await fs.getDoc(respRef(T)).catch(() => null);
     mine = snap?.exists() ? snap.data() : { answers: clean, seats: {} };
     editing = false; justSaved = true; answers = {}; pick = ''; errs = {};
+    emailCopy();
     window.scrollTo({ top: 0 });
   }
   busy = false; draw(true); drawCal();
+}
+
+// Asks the Apps Script to email a copy. It gets only the form id and private code, and looks up the rest itself.
+async function emailCopy() {
+  mail = null;
+  const to = form.emailCopy && emailScriptUrl ? mine?.answers?.[emailQuestion(form)?.id] : '';
+  if (!to) return;
+  const m = mail = { to, state: 'sending' };
+  try {
+    // Plain text keeps this a simple cross-site request, which Apps Script requires. keepalive lets it finish if the tab closes.
+    const r = await fetch(emailScriptUrl, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ f: FID, e: token }), keepalive: true });
+    m.state = (await r.json()).status === 'sent' ? 'sent' : 'failed';
+  } catch { m.state = 'failed'; }
+  const el = $('#mailnote');
+  if (el && mail === m) el.textContent = mailText();
 }
 
 async function cancelSignup() {

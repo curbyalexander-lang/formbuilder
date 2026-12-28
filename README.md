@@ -17,7 +17,8 @@ A reusable sign-up and form tool that runs on **GitHub Pages + Firebase**, both 
 | `lib.js`, `style.css` | Shared code and styles. Change `--accent` in `style.css` to recolor everything. |
 | `config.js` | **You paste your Firebase settings here.** |
 | `firestore.rules` | Database security rules. **You paste these into Firebase.** |
-| `tests/` | Optional automated tests for the security rules |
+| `apps-script/Code.gs` | Optional: sends confirmation emails. **You paste this into Google Apps Script.** |
+| `tests/` | Optional automated tests for the security rules and the email script |
 
 ## Setup (about 15 minutes)
 
@@ -80,6 +81,34 @@ On the Responses page, grid and ranking questions get a summary above the table:
 
 The Survey template includes one of each as an example.
 
+## Confirmation emails
+
+Each form can email people a copy of their response: their slot, their answers, and their private link to change or cancel. They get a new copy if they change it. The emails are sent free from your Gmail by a small Google Apps Script.
+
+### Connect it (once, about 10 minutes)
+
+1. Go to <https://script.google.com>, signed in to the Gmail account the emails should come from, and click **New project**. Name it "Sign-up emails."
+2. Delete the sample code, paste in all of **`apps-script/Code.gs`**, and save (Cmd+S or Ctrl+S).
+3. In the toolbar, choose **testSetup** in the function menu and click **Run**. Google asks for permission:
+   - Choose your account. If you see "Google hasn't verified this app," click **Advanced**, then **Go to Sign-up emails (unsafe)**. Google shows this for any personal script; this one is your own.
+   - Click **Allow**. The script asks to send email as you, connect to an external service (your Firestore database), and see your email address (to send you the test).
+   - You should get an email titled "Test: sign-up confirmation emails are ready."
+4. Click **Deploy → New deployment**. Click the gear next to "Select type" and choose **Web app**. Set **Execute as** to **Me** and **Who has access** to **Anyone**, then click **Deploy**.
+5. Copy the **Web app URL**, which ends in `/exec`. Opening it in a browser should show "Confirmation emails are on."
+6. In **`config.js`**, paste that URL between the quotes after `emailScriptUrl`, and commit the change. Allow about 10 minutes for the site to pick it up.
+
+### Turn it on for a form
+
+In the form editor, under **Confirmation email**, tick **Email people a copy of their response** and save. The form needs an Email question. Make it required if everyone should get a copy.
+
+### Good to know
+
+- **Daily limit:** Google allows a regular Gmail account 100 email recipients a day. After that, responses still save, and the page tells people to keep their private link instead.
+- **Cancelling** doesn't send an email.
+- **Misuse limits:** the script only emails a response saved in the last 15 minutes, once per save, and at most 5 times to one address in 6 hours.
+- **If emails don't arrive:** check spam, then look at **Executions** in the Apps Script project for errors.
+- **If you change `Code.gs` later:** paste in the new version, then use **Deploy → Manage deployments → Edit (pencil) → Version: New version → Deploy**. That keeps the same URL. If your site's address changes, update `SITE_URL` at the top of the script the same way.
+
 ## Day-to-day use
 
 - **Close or reopen a form** from the Forms list. A closed form stops new sign-ups and changes.
@@ -100,7 +129,7 @@ The Survey template includes one of each as an example.
 - Because no sign-in is required, someone could fill slots with fake entries. If that happens:
   - On the Responses page, remove the fake entries or use **Free them** to clear held spots that have no response.
   - Closing the form stops it immediately.
-- **No automatic emails.** Sending confirmations would need Firebase's paid plan. Respondents see their confirmation and edit link on screen.
+- **Confirmation emails are optional** and come from your Gmail address, so respondents will see it. The email holds the person's answers and private link. Because there's no sign-in, someone could type another person's address into a form, and that person would get the email.
 - The free plan's daily read and write limits are far beyond what classes and events use. See Firebase's pricing page for current numbers.
 - A form can have up to 400 slots, each holding up to 500 people.
 
@@ -112,4 +141,10 @@ The `tests` folder checks the rules against Firebase's local emulator: capacity 
 cd tests
 npm install
 npm test
+```
+
+The confirmation email script has its own test, which needs only Node.js and sends nothing. From the main folder:
+
+```
+node tests/email.test.mjs
 ```
