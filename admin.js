@@ -1,5 +1,5 @@
 // Admin page: sign in with Google, build forms, read responses.
-import { app, db, fs, configured, $, esc, rand, TYPES, LISTY, opts, gridRows, cleanAnswer, parseDate, ymd, fmtDay, slotText, sortedSlots, fmtStamp, answerText, siteName, PRESETS, FONTS, HEADERS, BGS, CORNERS, DEFAULT_THEME, cleanTheme, applyTheme } from './lib.js?v=20261219c';
+import { app, db, fs, configured, $, esc, rand, TYPES, LISTY, opts, gridRows, cleanAnswer, parseDate, ymd, fmtDay, slotText, sortedSlots, fmtStamp, answerText, siteName, PRESETS, FONTS, HEADERS, BGS, CORNERS, DEFAULT_THEME, cleanTheme, applyTheme, emailScriptUrl, emailQuestion } from './lib.js?v=20261228a';
 import { getAuth, GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
 
 const auth = configured ? getAuth(app) : null;
@@ -219,6 +219,7 @@ function drawEdit() {
     <div class="acts"><label class="chk"><input type="checkbox" id="s-open" data-s="open" ${d.open ? 'checked' : ''}> Accepting sign-ups</label>
     <label class="chk"><input type="checkbox" id="s-names" data-s="showNames" ${d.showNames ? 'checked' : ''}> Show who signed up on the public calendar</label></div>
   </div>
+${emailSection(d)}
 ${lookSection(d)}
 
   <h2 style="font-size:22px;margin-top:26px">Slots</h2>
@@ -275,6 +276,19 @@ ${lookSection(d)}
   <div class="sticky acts"><button class="pri" data-act="save">Save form</button>${d.id ? `<a href="#responses-${esc(d.id)}"><button tabindex="-1">Responses</button></a>` : ''}<a href="#forms"><button tabindex="-1">Back to forms</button></a><span class="note" id="savenote" style="margin:0">${esc(msg || (dirty ? 'Unsaved changes' : 'All changes saved'))}</span></div>`;
   msg = '';
   preview();
+}
+function emailSection(d) {
+  const qs = d.questions.filter(q => q.type === 'email'), q = emailQuestion(d);
+  return `<h2 style="font-size:22px;margin-top:26px">Confirmation email</h2>
+  <div class="card">
+    <label class="chk"><input type="checkbox" id="s-email" data-s="emailCopy" ${d.emailCopy ? 'checked' : ''}> Email people a copy of their response</label>
+    <p class="note" style="margin:0">Includes their answers${d.slotsOn ? ', their slot' : ''} and their private link to change or cancel. They get a new copy each time they change it.</p>
+    ${!d.emailCopy ? '' : `
+    ${!emailScriptUrl ? '<p class="err" style="margin:0">Emails aren’t connected yet, so none will be sent. See “Confirmation emails” in the README.</p>' : ''}
+    ${!qs.length ? '<div class="acts"><span class="err" style="margin:0">This form needs an Email question to know where to send it.</span><button data-act="addemail">+ Add an Email question</button></div>' : ''}
+    ${qs.length > 1 ? `<label class="fld" style="max-width:520px"><span>Send it to the address in</span><select id="s-emailq" data-s="emailQuestion">${qs.map(x => `<option value="${esc(x.id)}" ${x === q ? 'selected' : ''}>${esc(x.label || 'Untitled question')}</option>`).join('')}</select></label>` : ''}
+    ${q && !q.required ? `<p class="note" style="margin:0">“${esc(q.label || 'Untitled question')}” isn’t required, so anyone who skips it won’t get an email.</p>` : ''}`}
+  </div>`;
 }
 function lookSection(d) {
   const t = d.theme, sel = (k, map) => Object.entries(map).map(([v, n]) => `<option value="${v}" ${t[k] === v ? 'selected' : ''}>${esc(typeof n === 'string' ? n : n.name)}</option>`).join('');
@@ -354,11 +368,13 @@ async function saveForm() {
     if (q.type === 'grid' && (!gridRows(q).length || opts(q).length < 2)) problems.push(`${name} needs at least one row and two columns.`);
     if (q.type === 'rank' && opts(q).length < 2) problems.push(`${name} needs at least two items to rank.`);
   });
+  if (d.emailCopy && !emailQuestion(d)) problems.push('To send confirmation emails, add an Email question.');
   if (d.theme.header === 'image' && d.theme.image && !cleanTheme(d.theme).image) problems.push('The photo link must be a full web address starting with https://');
   if (problems.length) { $('#savenote').textContent = problems[0]; $('#savenote').style.color = 'var(--err)'; return; }
   const slotsOn = d.slotsOn;
   const data = {
     theme: cleanTheme(d.theme), picker: d.picker === 'calendar' ? 'calendar' : 'list', title: d.title.trim(), description: d.description || '', thanks: d.thanks || '', submitLabel: (d.submitLabel || '').trim().slice(0, 40), open: !!d.open, showNames: !!d.showNames,
+    emailCopy: !!d.emailCopy, emailQuestion: (d.emailCopy && emailQuestion(d)?.id) || '',
     slotQuestion: slotsOn ? ((d.slotQuestion || '').trim() || 'Pick a slot') : '', slotRequired: d.slotRequired !== false, slots: slotsOn ? slots : {},
     questions: d.questions.map(q => {
       const o = { id: q.id, type: q.type, label: (q.label || '').trim(), required: !!q.required };
@@ -504,6 +520,7 @@ document.addEventListener('click', async e => {
   if (a === 'clearopen') { draft.slots = draft.slots.filter(s => takenBySlot[s.id]); markDirty(); drawEdit(); return; }
   if (a === 'delslot') { draft.slots.splice(+t.closest('[data-si]').dataset.si, 1); markDirty(); drawEdit(); return; }
   if (a === 'addq') { draft.questions.push(Q('short', '')); markDirty(); drawEdit(); document.querySelector('.card[data-i]:last-of-type input')?.focus(); return; }
+  if (a === 'addemail') { const n = draft.questions.findIndex(q => /name/i.test(q.label || '')); draft.questions.splice(n + 1, 0, Q('email', 'Email', { required: true })); markDirty(); drawEdit(); return; }
   const i = +t.closest('[data-i]')?.dataset.i, qs = draft.questions;
   if (a === 'up') [qs[i - 1], qs[i]] = [qs[i], qs[i - 1]];
   if (a === 'down') [qs[i + 1], qs[i]] = [qs[i], qs[i + 1]];
@@ -556,7 +573,7 @@ const onEdit = e => {
     if (el.dataset.s === 'submitLabel' && $('#pv-b')) $('#pv-b').textContent = el.value.trim() || (draft.slotsOn ? 'Sign up' : 'Submit');
     if (el.dataset.s === 'title' && $('#pv-t')) $('#pv-t').textContent = el.value || 'Untitled form';
     if (el.dataset.s === 'description' && $('#pv-d')) $('#pv-d').textContent = el.value || 'A short description appears here.';
-    markDirty(); if (el.dataset.s === 'showNames' || el.dataset.s === 'picker') drawEdit(); return;
+    markDirty(); if (['showNames', 'picker', 'emailCopy'].includes(el.dataset.s)) drawEdit(); return;
   }
   if (el.dataset.sf) { const s = draft.slots[+el.closest('[data-si]').dataset.si]; s[el.dataset.sf] = el.dataset.sf === 'cap' ? el.value : el.value; markDirty(); return; }
   const box = el.closest('[data-i]'); if (!box || !el.dataset.f) return;
@@ -565,6 +582,7 @@ const onEdit = e => {
   else if (f === 'required' || f === 'public' || f === 'shuffle') q[f] = el.checked;
   else q[f] = el.value;
   markDirty();
+  if (f === 'required' && q.type === 'email' && draft.emailCopy) { drawEdit(); return; }
   if (f === 'type' && e.type === 'change') { if (q.type === 'grid') { if (opts(q).length < 2) q.options = ['Poor', 'Fair', 'Good', 'Excellent']; if (!gridRows(q).length) q.rows = ['Row 1', 'Row 2']; }
     else if (q.type === 'rank' && opts(q).length < 2) q.options = ['Item 1', 'Item 2', 'Item 3'];
     else if (LISTY.includes(q.type) && !opts(q).length) q.options = ['Option 1', 'Option 2'];

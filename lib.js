@@ -1,9 +1,12 @@
 // Shared helpers for the respondent page (index.html) and the admin page (admin.html).
-import { firebaseConfig, siteName } from './config.js';
+import * as config from './config.js?v=20261228a';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js';
 import * as fs from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js';
 
+const { firebaseConfig, siteName } = config;
 export { fs, siteName };
+// Empty until the Apps Script is set up (or if config.js is older than this setting).
+export const emailScriptUrl = /^https:\/\/script\.google\.com\/\S+\/exec$/.test((config.emailScriptUrl || '').trim()) ? config.emailScriptUrl.trim() : '';
 export const configured = !String(firebaseConfig.apiKey || '').startsWith('PASTE');
 export const app = configured ? initializeApp(firebaseConfig) : null;
 export const db = configured ? fs.getFirestore(app) : null;
@@ -28,6 +31,12 @@ export const LISTY = ['choice', 'checks', 'dropdown', 'grid', 'rank'];
 const uniq = a => [...new Set(a)];
 export const opts = q => uniq((q.options || []).map(o => String(o).trim()).filter(Boolean));
 export const gridRows = q => uniq((q.rows || []).map(o => String(o).trim()).filter(Boolean));
+
+// The question whose answer is the address for confirmation emails.
+export function emailQuestion(form) {
+  const qs = (form?.questions || []).filter(q => q.type === 'email');
+  return qs.find(q => q.id === form.emailQuestion) || qs[0] || null;
+}
 
 // Grid answers are { row: column }. Ranking answers are the options in the person's order.
 // Both are checked against the question so a stale or tampered answer can't slip through.
